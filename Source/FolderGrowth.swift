@@ -29,10 +29,10 @@ struct FolderGrowthRow: Identifiable, Equatable, Sendable {
 
 enum FolderGrowth {
     enum ScanError: LocalizedError {
-        case invalidRoot, notLocalDirectory, replacedRoot
+        case invalidRoot(String), notLocalDirectory, replacedRoot
         var errorDescription: String? {
             switch self {
-            case .invalidRoot: return "The selected folder is excluded or redirected."
+            case .invalidRoot(let path): return "The selected folder is excluded or redirected: \(path)"
             case .notLocalDirectory: return "The selected location is not a readable local folder."
             case .replacedRoot: return "The selected folder changed during the scan."
             }
@@ -56,14 +56,17 @@ enum FolderGrowth {
 
     /// Compare symlink metadata, not URL spellings: Darwin may normalise a path
     /// differently without redirecting it to another directory.
-    private static func containsSymlink(_ url: URL) throws -> Bool {
-        var path = URL(fileURLWithPath: "/", isDirectory: true)
-        for component in url.standardizedFileURL.pathComponents.dropFirst() {
-            path.appendPathComponent(component)
-            let disk = try metadata(path)
-            if (disk.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) { return true }
+    private static func firstSymlink(_ url: URL) throws -> String? {
+        var path = ""
+        for component in url.path.split(separator: "/") {
+            path += "/" + component
+            var disk = stat()
+            guard path.withCString({ lstat($0, &disk) }) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            if (disk.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) { return path }
         }
-        return false
+        return nil
     }
 
     static let keys: Set<URLResourceKey> = [
@@ -74,11 +77,12 @@ enum FolderGrowth {
                          exclusionPaths: Set<String> = [], includePackages: Bool = false,
                          excluding: @Sendable (URL) -> Bool) throws -> FolderGrowthSnapshot {
         let requested = root.standardizedFileURL
-        guard requested.isFileURL, limit > 0, !excluding(requested), try !containsSymlink(requested) else {
-            throw ScanError.invalidRoot
+        guard requested.isFileURL, limit > 0, !excluding(requested) else {
+            throw ScanError.invalidRoot(requested.path)
         }
+        if let link = try firstSymlink(requested) { throw ScanError.invalidRoot(link) }
         let root = canonical(requested)
-        guard !excluding(root) else { throw ScanError.invalidRoot }
+        guard !excluding(root) else { throw ScanError.invalidRoot(root.path) }
         let fm = FileManager.default
         let rootInfo = try root.resourceValues(forKeys: keys)
         guard rootInfo.isDirectory == true, rootInfo.isPackage != true, rootInfo.isUbiquitousItem != true else {
@@ -94,7 +98,7 @@ enum FolderGrowth {
             try Task.checkCancellation()
             let children: [URL]
             do {
-                guard try !containsSymlink(next.directory) else {
+                guard try firstSymlink(next.directory) == nil else {
                     inaccessible += 1; continue
                 }
                 children = try fm.contentsOfDirectory(at: next.directory, includingPropertiesForKeys: nil,

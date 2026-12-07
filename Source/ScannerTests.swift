@@ -111,8 +111,9 @@ final class DefinitionUpdateProbe: @unchecked Sendable {
             check(history.count == 180, "storage history is bounded")
             check(SpaceHistory.adding(DiskCapacity(total: 0, immediateFree: 0, available: 0), to: second) == second, "invalid disk samples are ignored")
             let fm = FileManager.default
-            let fixture = fm.homeDirectoryForCurrentUser.appendingPathComponent(".MacSpaceDuplicateTest-\(UUID().uuidString)")
-            try fm.createDirectory(at: fixture, withIntermediateDirectories: false)
+            let requestedFixture = fm.homeDirectoryForCurrentUser.appendingPathComponent(".MacSpaceDuplicateTest-\(UUID().uuidString)")
+            try fm.createDirectory(at: requestedFixture, withIntermediateDirectories: false)
+            let fixture = Scanner.canonical(requestedFixture)
             defer { try? fm.removeItem(at: fixture) }
             let a = fixture.appendingPathComponent("a.bin")
             let b = fixture.appendingPathComponent("b.bin")

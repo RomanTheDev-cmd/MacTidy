@@ -9,8 +9,9 @@ import Foundation
         }
 
         let fm = FileManager.default
-        let root = FolderGrowth.canonical(fm.temporaryDirectory).appendingPathComponent("MacSpacePortable-\(UUID().uuidString)")
-        try fm.createDirectory(at: root.appendingPathComponent("Media"), withIntermediateDirectories: true)
+        let fixture = FolderGrowth.canonical(fm.temporaryDirectory).appendingPathComponent("MacSpacePortable-\(UUID().uuidString)")
+        try fm.createDirectory(at: fixture.appendingPathComponent("Media"), withIntermediateDirectories: true)
+        let root = FolderGrowth.canonical(fixture)
         defer { try? fm.removeItem(at: root) }
         func write(_ path: String, bytes: Int) throws {
             try Data(repeating: 42, count: bytes).write(to: root.appendingPathComponent(path))
@@ -25,7 +26,7 @@ import Foundation
         let scope: Set<String> = ["private.bin"]
         let skip: @Sendable (URL) -> Bool = { $0.lastPathComponent == "private.bin" }
         fputs("INFO: measuring nested-folder fixture\n", stderr)
-        let before = try FolderGrowth.snapshot(root: root, exclusionPaths: scope, excluding: skip)
+        let before = try FolderGrowth.snapshot(root: FolderGrowth.canonical(root), exclusionPaths: scope, excluding: skip)
         check(before.complete, "folder baseline is complete: inspected=\(before.inspected) inaccessible=\(before.inaccessible) omitted=\(before.omitted) groups=\(before.sizes)")
         check(before.sizes == ["Media": 1224, "old.bin": 122] && before.omitted == 3,
               "top-level groups, links and exclusions: \(before.sizes), omitted \(before.omitted)")
