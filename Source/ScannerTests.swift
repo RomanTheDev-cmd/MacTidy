@@ -40,9 +40,15 @@ final class DefinitionUpdateProbe: @unchecked Sendable {
         check(AntivirusScanLine.isSkippedLocation("/private/var/root: Can't open directory.") &&
               AntivirusScanLine.isSkippedLocation("/tmp/locked.txt: Access denied ERROR") &&
               !AntivirusScanLine.isSkippedLocation("/tmp/clean.txt: OK"), "inaccessible antivirus locations are counted as skipped")
-        check(AntivirusScanResult.isCompleted(status: 2, scannedFiles: 10) &&
-              !AntivirusScanResult.isCompleted(status: 2, scannedFiles: 0) &&
-              AntivirusScanResult.isCompleted(status: 1, scannedFiles: 0), "skipped locations do not mark a whole-disk scan as partial")
+        check(!AntivirusScanResult.isCompleted(status: 2, scannedFiles: 10) &&
+              !AntivirusScanResult.isCompleted(status: 0, scannedFiles: 10, skippedLocations: 1) &&
+              !AntivirusScanResult.isCompleted(status: 0, scannedFiles: 0) &&
+              AntivirusScanResult.isCompleted(status: 1, scannedFiles: 1),
+              "engine errors, skips and zero coverage prevent clean completion")
+        let limitedArchive = "/fixture/archive.zip: Heuristics.Limits.Exceeded.MaxFileSize FOUND"
+        check(AntivirusScanLine.parse(limitedArchive) == nil && AntivirusScanLine.isSkippedLocation(limitedArchive) &&
+              AntivirusScanLine.isSkippedLocation("/tmp/file: Access denied"),
+              "scan limits and denied files reduce coverage without being marked as malware")
         let driveRoot = FileManager.default.temporaryDirectory.appendingPathComponent("MacSpaceDrive-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: driveRoot, withIntermediateDirectories: true)
         try? Data().write(to: driveRoot.appendingPathComponent("photo.jpg"))

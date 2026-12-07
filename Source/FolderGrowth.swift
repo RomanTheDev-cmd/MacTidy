@@ -54,6 +54,18 @@ enum FolderGrowth {
         return URL(fileURLWithPath: String(cString: path))
     }
 
+    /// Compare symlink metadata, not URL spellings: Darwin may normalise a path
+    /// differently without redirecting it to another directory.
+    private static func containsSymlink(_ url: URL) throws -> Bool {
+        var path = URL(fileURLWithPath: "/", isDirectory: true)
+        for component in url.standardizedFileURL.pathComponents.dropFirst() {
+            path.appendPathComponent(component)
+            let disk = try metadata(path)
+            if (disk.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) { return true }
+        }
+        return false
+    }
+
     static let keys: Set<URLResourceKey> = [
         .isDirectoryKey, .isPackageKey, .isUbiquitousItemKey, .volumeUUIDStringKey
     ]
@@ -61,10 +73,12 @@ enum FolderGrowth {
     static func snapshot(root: URL, limit: Int = Self.limit, now: Date = Date(),
                          exclusionPaths: Set<String> = [], includePackages: Bool = false,
                          excluding: @Sendable (URL) -> Bool) throws -> FolderGrowthSnapshot {
-        let root = root.standardizedFileURL
-        guard limit > 0, !excluding(root), canonical(root).path == root.path else {
+        let requested = root.standardizedFileURL
+        guard requested.isFileURL, limit > 0, !excluding(requested), try !containsSymlink(requested) else {
             throw ScanError.invalidRoot
         }
+        let root = canonical(requested)
+        guard !excluding(root) else { throw ScanError.invalidRoot }
         let fm = FileManager.default
         let rootInfo = try root.resourceValues(forKeys: keys)
         guard rootInfo.isDirectory == true, rootInfo.isPackage != true, rootInfo.isUbiquitousItem != true else {
@@ -80,7 +94,7 @@ enum FolderGrowth {
             try Task.checkCancellation()
             let children: [URL]
             do {
-                guard canonical(next.directory).path == next.directory.path else {
+                guard try !containsSymlink(next.directory) else {
                     inaccessible += 1; continue
                 }
                 children = try fm.contentsOfDirectory(at: next.directory, includingPropertiesForKeys: nil,

@@ -46,6 +46,10 @@ import Foundation
             _ = try FolderGrowth.snapshot(root: alias, excluding: { _ in false })
             preconditionFailure("alias should not be used as scan root")
         } catch { check(true, "redirected scan root refused") }
+        do {
+            _ = try FolderGrowth.snapshot(root: alias.appendingPathComponent("Media"), excluding: { _ in false })
+            preconditionFailure("aliased parent should not be used as scan root")
+        } catch { check(true, "symbolic links in ancestor components are also rejected") }
         let subfolder = root.appendingPathComponent("Media")
         let subfolderBefore = try FolderGrowth.snapshot(root: subfolder, excluding: { _ in false })
         try fm.moveItem(at: subfolder, to: root.appendingPathComponent("Media-old"))
