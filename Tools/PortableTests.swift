@@ -16,6 +16,9 @@ import Foundation
             try Data(repeating: 42, count: bytes).write(to: root.appendingPathComponent(path))
         }
         try write("Media/clip", bytes: 1024)
+        try fm.createDirectory(at: root.appendingPathComponent("Media/Deep"), withIntermediateDirectories: true)
+        try write("Media/Deep/second", bytes: 200)
+        try fm.createSymbolicLink(at: root.appendingPathComponent("Media/loop"), withDestinationURL: root)
         try write("old.bin", bytes: 122)
         try write("private.bin", bytes: 8000)
         try fm.createSymbolicLink(at: root.appendingPathComponent("alias"), withDestinationURL: root.appendingPathComponent("private.bin"))
@@ -23,7 +26,7 @@ import Foundation
         let skip: @Sendable (URL) -> Bool = { $0.lastPathComponent == "private.bin" }
         let before = try FolderGrowth.snapshot(root: root, exclusionPaths: scope, excluding: skip)
         check(before.complete, "folder baseline is complete")
-        check(before.sizes == ["Media": 1024, "old.bin": 122] && before.omitted == 2,
+        check(before.sizes == ["Media": 1224, "old.bin": 122] && before.omitted == 3,
               "top-level groups, links and exclusions: \(before.sizes), omitted \(before.omitted)")
         try write("Media/clip", bytes: 8124)
         try fm.removeItem(at: root.appendingPathComponent("old.bin"))

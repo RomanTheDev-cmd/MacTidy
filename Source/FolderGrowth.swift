@@ -26,8 +26,7 @@ enum FolderGrowth {
     static let key = "MacSpace.folderGrowth.v1"
     static let limit = 100_000
     static let keys: Set<URLResourceKey> = [
-        .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey,
-        .isUbiquitousItemKey, .fileSizeKey, .volumeIdentifierKey, .volumeUUIDStringKey
+        .isDirectoryKey, .isPackageKey, .isUbiquitousItemKey, .volumeUUIDStringKey
     ]
 
     static func snapshot(root: URL, limit: Int = Self.limit, now: Date = Date(),
@@ -46,48 +45,54 @@ enum FolderGrowth {
         let identity = try rootIdentity(root, info: rootInfo)
         var sizes: [String: Int64] = [:], inspected = 0, omitted = 0, inaccessible = 0
         var limited = false
-        let rootParts = root.pathComponents
-        guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys),
-                                         options: [.skipsHiddenFiles],
-                                         errorHandler: { _, _ in inaccessible += 1; return true }) else {
-            throw CocoaError(.fileReadNoPermission)
-        }
-        for case let item as URL in walker {
+        let rootDevice = try fm.attributesOfItem(atPath: root.path)[.systemNumber] as? NSNumber
+        var pending: [(directory: URL, group: String?)] = [(root, nil)]
+        traversal: while let next = pending.popLast() {
             try Task.checkCancellation()
-            guard inspected < limit else { limited = true; break }
-            inspected += 1
-            let parts = item.standardizedFileURL.pathComponents
-            guard parts.count > rootParts.count, parts.starts(with: rootParts) else {
-                inaccessible += 1; walker.skipDescendants(); continue
-            }
-            let name = parts[rootParts.count]
+            let children: [URL]
             do {
-                let info = try item.resourceValues(forKeys: keys)
-                let otherVolume: Bool
-                if let rootUUID = rootInfo.volumeUUIDString, let itemUUID = info.volumeUUIDString {
-                    otherVolume = rootUUID != itemUUID
-                } else if let rootVolume = rootInfo.volumeIdentifier as? NSObject,
-                          let itemVolume = info.volumeIdentifier as? NSObject {
-                    otherVolume = !rootVolume.isEqual(itemVolume)
-                } else {
-                    otherVolume = false
+                guard next.directory.resolvingSymlinksInPath().path == next.directory.path else {
+                    inaccessible += 1; continue
                 }
-                if excluding(item) || info.isSymbolicLink == true || (!includePackages && info.isPackage == true) ||
-                    info.isUbiquitousItem == true || otherVolume {
-                    omitted += 1; walker.skipDescendants(); continue
-                }
-                if info.isDirectory == true {
-                    sizes[name, default: 0] += 0
-                } else if info.isRegularFile == true {
-                    guard let size = info.fileSize, size >= 0 else { inaccessible += 1; continue }
-                    let sum = sizes[name, default: 0].addingReportingOverflow(Int64(size))
-                    if sum.overflow { inaccessible += 1 }
-                    sizes[name] = sum.overflow ? Int64.max : sum.partialValue
-                } else {
-                    omitted += 1
-                }
+                children = try fm.contentsOfDirectory(at: next.directory, includingPropertiesForKeys: nil,
+                                                      options: [.skipsHiddenFiles])
             } catch {
-                inaccessible += 1; walker.skipDescendants()
+                inaccessible += 1; continue
+            }
+            for entry in children {
+                try Task.checkCancellation()
+                guard inspected < limit else { limited = true; break traversal }
+                inspected += 1
+                let item = URL(fileURLWithPath: entry.path)
+                let name = next.group ?? item.lastPathComponent
+                do {
+                    if excluding(item) { omitted += 1; continue }
+                    let attributes = try fm.attributesOfItem(atPath: item.path)
+                    let type = attributes[.type] as? FileAttributeType
+                    let device = attributes[.systemNumber] as? NSNumber
+                    if type == .typeSymbolicLink || (rootDevice != nil && device != rootDevice) {
+                        omitted += 1; continue
+                    }
+                    let info = try item.resourceValues(forKeys: [.isUbiquitousItemKey, .isPackageKey])
+                    if info.isUbiquitousItem == true || (!includePackages && info.isPackage == true) {
+                        omitted += 1; continue
+                    }
+                    if type == .typeDirectory {
+                        if sizes[name] == nil { sizes[name] = 0 }
+                        pending.append((item, name))
+                    } else if type == .typeRegular {
+                        guard let size = (attributes[.size] as? NSNumber)?.int64Value, size >= 0 else {
+                            inaccessible += 1; continue
+                        }
+                        let sum = sizes[name, default: 0].addingReportingOverflow(size)
+                        if sum.overflow { inaccessible += 1 }
+                        sizes[name] = sum.overflow ? Int64.max : sum.partialValue
+                    } else {
+                        omitted += 1
+                    }
+                } catch {
+                    inaccessible += 1
+                }
             }
         }
         try Task.checkCancellation()
