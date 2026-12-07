@@ -41,6 +41,12 @@ import Foundation
             _ = try FolderGrowth.snapshot(root: alias, excluding: { _ in false })
             preconditionFailure("alias should not be used as scan root")
         } catch { check(true, "redirected scan root refused") }
+        let subfolder = root.appendingPathComponent("Media")
+        let subfolderBefore = try FolderGrowth.snapshot(root: subfolder, excluding: { _ in false })
+        try fm.moveItem(at: subfolder, to: root.appendingPathComponent("Media-old"))
+        try fm.createDirectory(at: subfolder, withIntermediateDirectories: false)
+        let subfolderAfter = try FolderGrowth.snapshot(root: subfolder, excluding: { _ in false })
+        check(FolderGrowth.compare(subfolderAfter, with: subfolderBefore) == nil, "same path with a replacement folder cannot invalidate the original baseline")
         let suite = "MacSpace.Portable.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

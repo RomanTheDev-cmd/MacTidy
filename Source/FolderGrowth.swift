@@ -27,7 +27,7 @@ enum FolderGrowth {
     static let limit = 100_000
     static let keys: Set<URLResourceKey> = [
         .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isPackageKey,
-        .isUbiquitousItemKey, .fileSizeKey, .fileResourceIdentifierKey, .volumeIdentifierKey
+        .isUbiquitousItemKey, .fileSizeKey, .volumeIdentifierKey, .volumeUUIDStringKey
     ]
 
     static func snapshot(root: URL, limit: Int = Self.limit, now: Date = Date(),
@@ -63,8 +63,12 @@ enum FolderGrowth {
             let name = parts[rootParts.count]
             do {
                 let info = try item.resourceValues(forKeys: keys)
-                let otherVolume = rootInfo.volumeIdentifier != nil &&
-                    String(describing: rootInfo.volumeIdentifier) != String(describing: info.volumeIdentifier)
+                let otherVolume: Bool
+                if let volume = rootInfo.volumeIdentifier as? NSObject {
+                    otherVolume = !volume.isEqual(info.volumeIdentifier)
+                } else {
+                    otherVolume = false
+                }
                 if excluding(item) || info.isSymbolicLink == true || info.isPackage == true ||
                     info.isUbiquitousItem == true || otherVolume {
                     omitted += 1; walker.skipDescendants(); continue
@@ -93,13 +97,11 @@ enum FolderGrowth {
     }
 
     private static func rootIdentity(_ url: URL, info: URLResourceValues) throws -> String {
-        if let file = info.fileResourceIdentifier, let volume = info.volumeIdentifier {
-            return "\(volume)|\(file)"
-        }
         let values = try FileManager.default.attributesOfItem(atPath: url.path)
         guard let inode = values[.systemFileNumber] as? NSNumber,
               let device = values[.systemNumber] as? NSNumber else { throw CocoaError(.fileReadUnknown) }
-        return "\(device)|\(inode)"
+        let volume = info.volumeUUIDString ?? device.stringValue
+        return "\(volume)|\(inode)"
     }
 
     static func compare(_ current: FolderGrowthSnapshot, with baseline: FolderGrowthSnapshot) -> [FolderGrowthRow]? {
