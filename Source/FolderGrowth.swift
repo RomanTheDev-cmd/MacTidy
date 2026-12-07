@@ -64,8 +64,11 @@ enum FolderGrowth {
             do {
                 let info = try item.resourceValues(forKeys: keys)
                 let otherVolume: Bool
-                if let volume = rootInfo.volumeIdentifier as? NSObject {
-                    otherVolume = !volume.isEqual(info.volumeIdentifier)
+                if let rootUUID = rootInfo.volumeUUIDString, let itemUUID = info.volumeUUIDString {
+                    otherVolume = rootUUID != itemUUID
+                } else if let rootVolume = rootInfo.volumeIdentifier as? NSObject,
+                          let itemVolume = info.volumeIdentifier as? NSObject {
+                    otherVolume = !rootVolume.isEqual(itemVolume)
                 } else {
                     otherVolume = false
                 }

@@ -23,7 +23,8 @@ import Foundation
         let skip: @Sendable (URL) -> Bool = { $0.lastPathComponent == "private.bin" }
         let before = try FolderGrowth.snapshot(root: root, exclusionPaths: scope, excluding: skip)
         check(before.complete, "folder baseline is complete")
-        check(before.sizes == ["Media": 1024, "old.bin": 122] && before.omitted == 2, "top-level groups, links and exclusions")
+        check(before.sizes == ["Media": 1024, "old.bin": 122] && before.omitted == 2,
+              "top-level groups, links and exclusions: \(before.sizes), omitted \(before.omitted)")
         try write("Media/clip", bytes: 8124)
         try fm.removeItem(at: root.appendingPathComponent("old.bin"))
         try write("new.bin", bytes: 230)
