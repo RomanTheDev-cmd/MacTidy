@@ -15,6 +15,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        id: checkout
         with:
           fetch-depth: 0
       - name: Record toolchain
@@ -25,4 +26,5 @@ jobs:
       - name: Cross-platform logic and 3.0.6 update contract
         run: bash Tools/test-portable.sh
       - name: macOS compile and app regression suite
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: ./test.command
