@@ -112,15 +112,13 @@ struct StorageSnapshot: Sendable {
 }
 struct StorageScanner {
     static let rootNames = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"]
-    static let protectedDirectoryNames: Set<String> = ["Library", "System", "Applications", "node_modules", ".git", ".svn"]
-    static let protectedPackageExtensions = Scanner.protectedPackageExtensions
     static let types: [StorageKind: Set<String>] = [
         .photos: ["jpg", "jpeg", "png", "heic", "heif", "gif", "tif", "tiff", "webp", "bmp", "avif", "dng", "cr2", "nef", "arw", "svg"],
         .videos: ["mov", "mp4", "m4v", "mkv", "avi", "webm", "wmv", "mpg", "mpeg"],
         .audio: ["mp3", "m4a", "wav", "aif", "aiff", "flac", "alac", "ogg", "opus"],
         .documents: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "pages", "numbers", "keynote", "epub", "csv", "odt", "ods", "odp"],
-        .installers: ["dmg", "pkg", "mpkg", "xip", "iso"],
-        .archives: ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "zst"]
+        .installers: Audit.installerExtensions,
+        .archives: Audit.archiveExtensions
     ]
     static func classify(_ url: URL) -> StorageKind {
         let ext = url.pathExtension.lowercased()
@@ -150,7 +148,7 @@ struct StorageScanner {
                     let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: keys)
                     if values.isSymbolicLink == true || values.isUbiquitousItem == true || Audit.excluded(url, paths: excluded) || Scanner.unfinished(url, root: root) { enumerator.skipDescendants(); continue }
                     if values.isDirectory == true {
-                        if protectedDirectoryNames.contains(url.lastPathComponent) || protectedPackageExtensions.contains(url.pathExtension.lowercased()) { enumerator.skipDescendants() }
+                        if Scanner.protectedDirectory(url, values: values) { enumerator.skipDescendants() }
                         continue
                     }
                     guard values.isRegularFile == true, Scanner.isInside(url, root: root) else { continue }

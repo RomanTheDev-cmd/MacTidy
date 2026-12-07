@@ -180,6 +180,11 @@ enum DuplicateFinder {
     @Published private(set) var growth: FolderGrowthSnapshot?
     @Published private(set) var baseline = FolderGrowth.load()
     @Published private(set) var growthBusy = false
+    @Published private(set) var trashReport: FolderGrowthSnapshot?
+    @Published private(set) var trashBusy = false
+    @Published private(set) var trashError: String?
+    private var trashWork: Task<FolderGrowthSnapshot, Error>?
+    private var trashGeneration = UUID()
     @Published private(set) var growthError: String?
     @Published var confirmBaseline = false
     @Published var confirmForgetBaseline = false
@@ -189,6 +194,27 @@ enum DuplicateFinder {
     private var generation = UUID()
     func refreshHistory() { history = SpaceHistory.load(); activities = MaintenanceHistory.load() }
     func clearActivity() { MaintenanceHistory.clear(); refreshHistory() }
+    func scanTrash() {
+        guard !trashBusy else { return }
+        let token = UUID(); trashGeneration = token
+        trashBusy = true; trashError = nil; trashReport = nil
+        let work = Task.detached(priority: .utility) { try TrashReview.scan() }
+        trashWork = work
+        Task {
+            do {
+                let value = try await work.value
+                guard trashGeneration == token else { return }
+                trashReport = value
+            } catch is CancellationError {} catch {
+                guard trashGeneration == token else { return }
+                trashError = L("trashReadError")
+            }
+            if trashGeneration == token { trashWork = nil; trashBusy = false }
+        }
+    }
+    func cancelTrash() {
+        trashWork?.cancel(); trashWork = nil; trashGeneration = UUID(); trashBusy = false
+    }
     func scanGrowth() {
         guard !growthBusy, !busy else { return }
         let root = folder
@@ -268,10 +294,11 @@ struct SpaceToolsView: View {
                 historyPanel
                 growthPanel
                 duplicatesPanel
+                trashPanel
                 activityPanel
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.onAppear { model.refreshHistory() }
-            .onDisappear { model.cancel(); model.cancelGrowth() }
+            .onDisappear { model.cancel(); model.cancelGrowth(); model.cancelTrash() }
     }
     private var historyPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -372,6 +399,42 @@ struct SpaceToolsView: View {
                 Button(L("s039"), role: .cancel) {}
                 Button(L("growthForget"), role: .destructive) { model.forgetBaseline() }
             }
+    }
+    private var trashPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label(L("trashReview"), systemImage: "trash").font(.headline)
+                Spacer()
+                if model.trashBusy {
+                    ProgressView().controlSize(.small)
+                    Button(L("toolsStop")) { model.cancelTrash() }
+                } else {
+                    Button(L("trashMeasure")) { model.scanTrash() }
+                }
+            }
+            Text(L("trashHint")).font(.caption).foregroundStyle(.secondary)
+            if let error = model.trashError { Text(error).font(.caption).foregroundStyle(.orange) }
+            if let report = model.trashReport {
+                if !report.complete {
+                    Text(L("trashPartial")).font(.caption).foregroundStyle(.orange)
+                } else if report.sizes.isEmpty && report.omitted == 0 {
+                    Text(L("trashEmpty")).font(.caption).foregroundStyle(.secondary)
+                }
+                if report.omitted > 0 {
+                    Text(L("trashOmitted", report.omitted)).font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(TrashReview.largest(report)) { row in
+                    HStack {
+                        Text(row.name).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Text(bytes(row.size)).monospacedDigit()
+                        Button(L("toolsReveal")) {
+                            NSWorkspace.shared.activateFileViewerSelecting([report.root.appendingPathComponent(row.name)])
+                        }.buttonStyle(.borderless)
+                    }.font(.caption)
+                }
+            }
+        }.padding(18).glassPanel(radius: 17)
     }
     private var activityPanel: some View {
         VStack(alignment: .leading, spacing: 12) {

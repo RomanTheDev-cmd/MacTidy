@@ -64,6 +64,21 @@ import Foundation
         MaintenanceHistory.clear(defaults)
         check(MaintenanceHistory.load(defaults).isEmpty, "clearing activity clears only local history")
 
+        let fakeHome = root.appendingPathComponent("FakeHome")
+        let trash = fakeHome.appendingPathComponent(".Trash")
+        try fm.createDirectory(at: trash, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 530).write(to: trash.appendingPathComponent("video.mov"))
+        try Data(repeating: 2, count: 40).write(to: trash.appendingPathComponent("note.txt"))
+        let localTrash = try TrashReview.scan(home: fakeHome)
+        check(TrashReview.largest(localTrash).map(\.name) == ["video.mov", "note.txt"],
+              "Trash review ranks only current account's items by size")
+        check(fm.fileExists(atPath: trash.appendingPathComponent("video.mov").path), "Trash review never moves or deletes anything")
+        try fm.moveItem(at: trash, to: fakeHome.appendingPathComponent("retained"))
+        try fm.createSymbolicLink(at: trash, withDestinationURL: root)
+        do {
+            _ = try TrashReview.scan(home: fakeHome)
+            preconditionFailure("redirected Trash accepted")
+        } catch { check(true, "redirected Trash is rejected even in a user home") }
         let version = "4.0.0"
         let file = "MacSpace-\(version)-arm64.pkg"
         let oldFile = "MacTidy-\(version)-arm64.pkg"

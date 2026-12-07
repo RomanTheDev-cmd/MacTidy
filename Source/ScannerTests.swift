@@ -86,7 +86,7 @@ final class DefinitionUpdateProbe: @unchecked Sendable {
         check(scanControl.isStopped && stoppable.terminationStatus != 0, "stopping a scan terminates its child process")
         let catalogs = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MACTIDY_LOCALIZATION_DIR"]!)
         let english = AppLocalization.shared.english
-        check(english.count == 368, "English fallback is complete")
+        check(english.count == 381, "English fallback is complete")
         for url in try FileManager.default.contentsOfDirectory(at: catalogs, includingPropertiesForKeys: nil) where url.pathExtension == "json" {
             let catalog = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
             check(Set(catalog.keys) == Set(english.keys) && english.allSatisfy { AppLocalization.tokens($0.value) == AppLocalization.tokens(catalog[$0.key] ?? "") }, "catalog keys and placeholders: " + url.lastPathComponent)
@@ -473,6 +473,25 @@ final class DefinitionUpdateProbe: @unchecked Sendable {
         var config = AuditConfiguration(home: home, folder: home.appendingPathComponent("Downloads"), threshold: 1, categories: Set(CleanupCategory.allCases), now: now)
         let audited = try Audit.scan(config)
         check(!audited.unavailableChosenFolder, "readable chosen folder has no access warning")
+        try write("home/Projects/old-install.pkg")
+        try write("home/Projects/archive.txz")
+        try write("home/Projects/Keep/do-not-show.pkg")
+        try write("home/Projects/SyStEm/keep.iso")
+        try write("home/Projects/Artwork.PhotosLibrary/original.zip")
+        var projectConfig = config
+        projectConfig.folder = home.appendingPathComponent("Projects")
+        projectConfig.threshold = 10_000_000
+        projectConfig.categories = [.installers, .archives]
+        projectConfig.excluded = [home.appendingPathComponent("Projects/Keep").path]
+        let projects = try Audit.scan(projectConfig)
+        check(projects.candidates.contains { $0.entry.url.lastPathComponent == "old-install.pkg" && $0.category == .installers } &&
+              projects.candidates.contains { $0.entry.url.lastPathComponent == "archive.txz" && $0.category == .archives },
+              "explicit personal folder adds installers and archives independently of large-file threshold")
+        check(!projects.candidates.contains { ["keep.iso","original.zip","do-not-show.pkg"].contains($0.entry.url.lastPathComponent) },
+              "protected and package folders are not walked even with mixed case")
+        projectConfig.folder = home.appendingPathComponent("Downloads/Nested")
+        check(Audit.reviewRoots(for: .installers, config: projectConfig).count == 1,
+              "chosen folder below Downloads is already covered")
         var inaccessibleConfig = config
         inaccessibleConfig.categories = [.large]
         inaccessibleConfig.folder = root.appendingPathComponent("missing-folder")

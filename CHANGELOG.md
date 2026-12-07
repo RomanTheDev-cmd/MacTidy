@@ -2,6 +2,10 @@
 
 ## 4.0.0
 
+- Add a read-only local Trash review showing largest items, incomplete access and Finder reveal. It never empties the Trash.
+- Add antivirus scanning of a selected local folder. Distinguish zero coverage, incomplete scan, size limits, and genuine detections; retain the scan scope and skipped count in local history. Recognize usable definition files and prevent overlapping database refresh and scanning.
+- Find more installers and common archive formats in an explicitly selected personal folder as well as Downloads. Prune excluded trees before scanning and skip app bundles, protected paths and in-progress downloads. Scheduled cleanup scope is unchanged.
+
 - Add explicit folder baselines that show which top-level items grew, shrank, appeared or disappeared since the previous saved measurement. The comparison is read-only. Missing access, changed scope, a replaced disk or a truncated scan cannot overwrite a valid baseline.
 - Skip full duplicate reads when sampled regions already differ; always verify positives with a full hash. No automatic duplicate deletion.
 - Recheck exclusions before moving selected files or their containing directories to Trash, and decline redirected personal storage roots.

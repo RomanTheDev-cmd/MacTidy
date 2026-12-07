@@ -48,15 +48,26 @@ struct Scanner {
     }
     static func personalScanRootAllowed(_ url: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
         let path = url.standardizedFileURL.path
-        let personal = home.standardizedFileURL.path
+        let homeURL = home.standardizedFileURL
+        let personal = homeURL.path
         let volume = path.hasPrefix("/Volumes/") && path != "/Volumes/.timemachine" && !path.hasPrefix("/Volumes/.timemachine/")
         let blocked = [personal + "/Library", personal + "/.Trash", personal + "/Applications"]
-        let protectedComponent = url.pathComponents.contains { component in
+        let relative = path == personal || path.hasPrefix(personal + "/")
+            ? url.standardizedFileURL.pathComponents.dropFirst(homeURL.pathComponents.count)
+            : url.standardizedFileURL.pathComponents.dropFirst(3)
+        let protectedComponent = relative.contains { component in
+            protectedDirectoryNames.contains(component.lowercased()) ||
             protectedPackageExtensions.contains((component as NSString).pathExtension.lowercased()) || partialExtensions.contains((component as NSString).pathExtension.lowercased())
         }
         return (path == personal || path.hasPrefix(personal + "/") || volume) && !protectedComponent && !blocked.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
-    static let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .isUbiquitousItemKey, .fileSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey, .fileResourceIdentifierKey]
+    static let protectedDirectoryNames: Set<String> = ["library", "system", "applications", "node_modules", ".git", ".svn"]
+    static func protectedDirectory(_ url: URL, values: URLResourceValues) -> Bool {
+        values.isDirectory == true && (values.isPackage == true ||
+            protectedDirectoryNames.contains(url.lastPathComponent.lowercased()) ||
+            protectedPackageExtensions.contains(url.pathExtension.lowercased()))
+    }
+    static let keys: Set<URLResourceKey> = [.isPackageKey, .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .isUbiquitousItemKey, .fileSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey, .fileResourceIdentifierKey]
     static func canonical(_ url: URL) -> URL {
         guard let resolved = realpath(url.path, nil) else { return url.resolvingSymlinksInPath() }
         defer { free(resolved) }
@@ -82,7 +93,8 @@ struct Scanner {
     }
     static func validateRoot(_ root: URL) throws {
         let v = try values(root)
-        guard v.isDirectory == true, v.isSymbolicLink != true else { throw CleanerError(message: L("s076")) }
+        guard v.isDirectory == true, v.isSymbolicLink != true,
+              v.isPackage != true, v.isUbiquitousItem != true else { throw CleanerError(message: L("s076")) }
         // Explicit read distinguishes an inaccessible/missing root from an empty result.
         _ = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
     }
@@ -112,15 +124,18 @@ struct Scanner {
         for record in records.sorted() { hash.update(data: Data(record.utf8)); hash.update(data: Data([0])) }
         return (total, hash.finalize().map { String(format: "%02x", $0) }.joined())
     }
-    static func scan(root requestedRoot: URL, caches: Bool, threshold: Int64) throws -> ScanResult {
+    static func scan(root requestedRoot: URL, caches: Bool, threshold: Int64,
+                     excluding: (URL) -> Bool = { _ in false }) throws -> ScanResult {
         try Task.checkCancellation()
         let root = canonical(requestedRoot)
         try validateRoot(root)
         var result = ScanResult()
         let fm = FileManager.default
+        guard !excluding(root) else { return result }
         if caches {
             for u in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: Array(keys)) {
                 try Task.checkCancellation()
+                guard !excluding(u) else { continue }
                 do {
                     let v = try values(u)
                     guard v.isSymbolicLink != true, v.isUbiquitousItem != true else { continue }
@@ -138,13 +153,14 @@ struct Scanner {
             }
             for case let u as URL in e {
                 try Task.checkCancellation()
+                if excluding(u) { e.skipDescendants(); continue }
                 do {
                     let v = try values(u)
                     if v.isSymbolicLink == true || v.isUbiquitousItem == true {
                         if v.isDirectory == true { e.skipDescendants() }
                         continue
                     }
-                    if unfinished(u, root: root) || (v.isDirectory == true && (["Library", "System", "Applications", "node_modules", ".git", ".svn"].contains(u.lastPathComponent) || protectedPackageExtensions.contains(u.pathExtension.lowercased()))) {
+                    if unfinished(u, root: root) || protectedDirectory(u, values: v) {
                         if v.isDirectory == true { e.skipDescendants() }; continue
                     }
                     if v.isRegularFile == true, Int64(v.fileSize ?? 0) >= threshold {

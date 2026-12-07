@@ -31,7 +31,7 @@ enum FolderGrowth {
     ]
 
     static func snapshot(root: URL, limit: Int = Self.limit, now: Date = Date(),
-                         exclusionPaths: Set<String> = [],
+                         exclusionPaths: Set<String> = [], includePackages: Bool = false,
                          excluding: @Sendable (URL) -> Bool) throws -> FolderGrowthSnapshot {
         let root = root.standardizedFileURL
         guard limit > 0, !excluding(root), root.resolvingSymlinksInPath().path == root.path else {
@@ -72,7 +72,7 @@ enum FolderGrowth {
                 } else {
                     otherVolume = false
                 }
-                if excluding(item) || info.isSymbolicLink == true || info.isPackage == true ||
+                if excluding(item) || info.isSymbolicLink == true || (!includePackages && info.isPackage == true) ||
                     info.isUbiquitousItem == true || otherVolume {
                     omitted += 1; walker.skipDescendants(); continue
                 }

@@ -72,7 +72,7 @@ struct AuditResult: Sendable {
 }
 struct Audit {
     static let installerExtensions: Set<String> = ["dmg", "pkg", "iso", "xip", "mpkg"]
-    static let archiveExtensions: Set<String> = ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "zst"]
+    static let archiveExtensions: Set<String> = ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "zst", "tbz", "tbz2", "txz", "tzst", "zstd", "cab", "cpio"]
     static func excluded(_ url: URL, paths: Set<String>) -> Bool {
         paths.contains { url.path == $0 || url.path.hasPrefix($0 + "/") }
     }
@@ -97,51 +97,75 @@ struct Audit {
         default: return config.home.appendingPathComponent("Downloads")
         }
     }
+    static func reviewRoots(for category: CleanupCategory, config: AuditConfiguration) -> [URL] {
+        let primary = root(for: category, config: config).standardizedFileURL
+        guard category == .installers || category == .archives else { return [primary] }
+        let chosen = config.folder.standardizedFileURL
+        // Scan Downloads and an explicitly selected personal folder. A nested candidate already
+        // covered by the Downloads walk need not be scanned twice.
+        guard Scanner.personalScanRootAllowed(chosen, home: config.home),
+              !Scanner.isInside(chosen, root: primary), chosen.path != primary.path else { return [primary] }
+        return [primary, chosen]
+    }
     static func scan(_ config: AuditConfiguration, progress: @Sendable (CleanupCategory) -> Void = { _ in }) throws -> AuditResult {
         var result = AuditResult()
         var scans: [String: ScanResult] = [:]
         for category in CleanupCategory.allCases where config.categories.contains(category) {
             try Task.checkCancellation()
             progress(category)
-            let requested = root(for: category, config: config).standardizedFileURL
-            let root = Scanner.canonical(requested)
-            // A redirected default folder must not silently broaden a destructive scan.
-            guard root.path == requested.path else {
-                result.notes.append("\(category.title): \(L("cleanupProtectedRoot"))")
-                if category == .large { result.unavailableChosenFolder = true }
-                continue
-            }
-            // Missing optional system folders are normal; an unavailable custom folder is an error.
-            if category != .large && !FileManager.default.fileExists(atPath: root.path) {
-                let parent = root.deletingLastPathComponent()
-                if FileManager.default.isReadableFile(atPath: parent.path) { result.completed.insert(category); continue }
-            }
-            do {
-                let direct = category == .caches || category == .developer
-                let key = root.path + (direct ? "/direct" : "/recursive")
-                let scanned: ScanResult
-                if let previous = scans[key] { scanned = previous }
-                else {
-                    scanned = try Scanner.scan(root: root, caches: direct, threshold: 0)
-                    scans[key] = scanned
+            var categoryComplete = true
+            for requested in reviewRoots(for: category, config: config) {
+                let root = Scanner.canonical(requested)
+                // A redirected default folder must not silently broaden a destructive scan.
+                guard root.path == requested.path,
+                      category != .large || Scanner.personalScanRootAllowed(root, home: config.home) else {
+                    result.notes.append("\(category.title): \(L("cleanupProtectedRoot"))")
+                    categoryComplete = false
+                    if category == .large { result.unavailableChosenFolder = true }
+                    continue
                 }
-                if scanned.skipped > 0 { result.notes.append(L("s073" , category.title, scanned.skipped)) }
-                for item in scanned.entries {
-                    try Task.checkCancellation()
-                    if excluded(item.url, paths: config.excluded) || (item.directory && config.excluded.contains { $0.hasPrefix(item.id + "/") }) { continue }
-                    if category == .large && item.size < config.threshold { continue }
-                    do {
-                        let dates = try URL(fileURLWithPath: item.url.path).resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey, .addedToDirectoryDateKey])
-                        guard matches(category, url: item.url, modified: dates.contentModificationDate, created: dates.creationDate, added: dates.addedToDirectoryDate, now: config.now) else { continue }
-                        result.candidates.append(Candidate(entry: item, root: root, mode: direct ? .caches : .large, category: category, modified: dates.contentModificationDate))
-                    } catch { result.notes.append(L("s074" , item.url.lastPathComponent)) }
+                // Missing optional system folders are normal; an unavailable custom folder is an error.
+                if category != .large && !FileManager.default.fileExists(atPath: root.path) {
+                    let parent = root.deletingLastPathComponent()
+                    if requested.path == Self.root(for: category, config: config).standardizedFileURL.path,
+                       FileManager.default.isReadableFile(atPath: parent.path) { continue }
                 }
-                result.completed.insert(category)
-            } catch is CancellationError { throw CancellationError() }
-              catch {
-                  if category == .large { result.unavailableChosenFolder = true; result.notes.append("\(category.title): \(error.localizedDescription)") }
-                  else { result.notes.append("\(category.title): \(error.localizedDescription)") }
-              }
+                do {
+                    let direct = category == .caches || category == .developer
+                    let key = root.path + (direct ? "/direct" : "/recursive")
+                    let scanned: ScanResult
+                    if let previous = scans[key] { scanned = previous }
+                    else {
+                        scanned = try Scanner.scan(root: root, caches: direct, threshold: 0) {
+                            Self.excluded($0, paths: config.excluded)
+                        }
+                        scans[key] = scanned
+                    }
+                    if scanned.skipped > 0 {
+                        categoryComplete = false
+                        result.notes.append(L("s073" , category.title, scanned.skipped))
+                    }
+                    for item in scanned.entries {
+                        try Task.checkCancellation()
+                        if excluded(item.url, paths: config.excluded) || (item.directory && config.excluded.contains { $0.hasPrefix(item.id + "/") }) { continue }
+                        if category == .large && item.size < config.threshold { continue }
+                        do {
+                            let dates = try URL(fileURLWithPath: item.url.path).resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey, .addedToDirectoryDateKey])
+                            guard matches(category, url: item.url, modified: dates.contentModificationDate, created: dates.creationDate, added: dates.addedToDirectoryDate, now: config.now) else { continue }
+                            result.candidates.append(Candidate(entry: item, root: root, mode: direct ? .caches : .large, category: category, modified: dates.contentModificationDate))
+                        } catch {
+                            categoryComplete = false
+                            result.notes.append(L("s074" , item.url.lastPathComponent))
+                        }
+                    }
+                } catch is CancellationError { throw CancellationError() }
+                  catch {
+                      categoryComplete = false
+                      if category == .large { result.unavailableChosenFolder = true; result.notes.append("\(category.title): \(error.localizedDescription)") }
+                      else { result.notes.append("\(category.title): \(error.localizedDescription)") }
+                  }
+            }
+            if categoryComplete { result.completed.insert(category) }
         }
         result.candidates = deduplicate(result.candidates)
         return result
