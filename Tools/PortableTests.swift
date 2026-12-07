@@ -9,7 +9,7 @@ import Foundation
         }
 
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("MacSpacePortable-\(UUID().uuidString)")
+        let root = FolderGrowth.canonical(fm.temporaryDirectory).appendingPathComponent("MacSpacePortable-\(UUID().uuidString)")
         try fm.createDirectory(at: root.appendingPathComponent("Media"), withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         func write(_ path: String, bytes: Int) throws {
@@ -25,7 +25,7 @@ import Foundation
         let scope: Set<String> = ["private.bin"]
         let skip: @Sendable (URL) -> Bool = { $0.lastPathComponent == "private.bin" }
         let before = try FolderGrowth.snapshot(root: root, exclusionPaths: scope, excluding: skip)
-        check(before.complete, "folder baseline is complete")
+        check(before.complete, "folder baseline is complete: inspected=\(before.inspected) inaccessible=\(before.inaccessible) omitted=\(before.omitted) groups=\(before.sizes)")
         check(before.sizes == ["Media": 1224, "old.bin": 122] && before.omitted == 3,
               "top-level groups, links and exclusions: \(before.sizes), omitted \(before.omitted)")
         try write("Media/clip", bytes: 8124)

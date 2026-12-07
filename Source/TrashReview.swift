@@ -9,7 +9,7 @@ enum TrashReview {
     }
     static func scan(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                      limit: Int = FolderGrowth.limit) throws -> FolderGrowthSnapshot {
-        let home = home.standardizedFileURL.resolvingSymlinksInPath()
+        let home = FolderGrowth.canonical(home)
         let root = home.appendingPathComponent(".Trash", isDirectory: true)
         // No user-provided location is followed and a redirected Trash is refused.
         return try FolderGrowth.snapshot(root: root, limit: limit, includePackages: true, excluding: { _ in false })

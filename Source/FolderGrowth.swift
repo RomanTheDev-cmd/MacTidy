@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 /// One explicitly saved, local baseline. Only immediate child names and logical byte counts are stored.
 struct FolderGrowthSnapshot: Codable, Equatable, Sendable {
@@ -25,6 +30,20 @@ struct FolderGrowthRow: Identifiable, Equatable, Sendable {
 enum FolderGrowth {
     static let key = "MacSpace.folderGrowth.v1"
     static let limit = 100_000
+    private static func metadata(_ url: URL) throws -> stat {
+        var result = stat()
+        guard url.path.withCString({ lstat($0, &result) }) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return result
+    }
+
+    static func canonical(_ url: URL) -> URL {
+        guard let path = url.path.withCString({ realpath($0, nil) }) else { return url.standardizedFileURL }
+        defer { free(path) }
+        return URL(fileURLWithPath: String(cString: path))
+    }
+
     static let keys: Set<URLResourceKey> = [
         .isDirectoryKey, .isPackageKey, .isUbiquitousItemKey, .volumeUUIDStringKey
     ]
@@ -33,7 +52,7 @@ enum FolderGrowth {
                          exclusionPaths: Set<String> = [], includePackages: Bool = false,
                          excluding: @Sendable (URL) -> Bool) throws -> FolderGrowthSnapshot {
         let root = root.standardizedFileURL
-        guard limit > 0, !excluding(root), root.resolvingSymlinksInPath().path == root.path else {
+        guard limit > 0, !excluding(root), canonical(root).path == root.path else {
             throw CocoaError(.fileReadNoPermission)
         }
         let fm = FileManager.default
@@ -45,13 +64,13 @@ enum FolderGrowth {
         let identity = try rootIdentity(root, info: rootInfo)
         var sizes: [String: Int64] = [:], inspected = 0, omitted = 0, inaccessible = 0
         var limited = false
-        let rootDevice = try fm.attributesOfItem(atPath: root.path)[.systemNumber] as? NSNumber
+        let rootDevice = try metadata(root).st_dev
         var pending: [(directory: URL, group: String?)] = [(root, nil)]
         traversal: while let next = pending.popLast() {
             try Task.checkCancellation()
             let children: [URL]
             do {
-                guard next.directory.resolvingSymlinksInPath().path == next.directory.path else {
+                guard canonical(next.directory).path == next.directory.path else {
                     inaccessible += 1; continue
                 }
                 children = try fm.contentsOfDirectory(at: next.directory, includingPropertiesForKeys: nil,
@@ -67,21 +86,21 @@ enum FolderGrowth {
                 let name = next.group ?? item.lastPathComponent
                 do {
                     if excluding(item) { omitted += 1; continue }
-                    let attributes = try fm.attributesOfItem(atPath: item.path)
-                    let type = attributes[.type] as? FileAttributeType
-                    let device = attributes[.systemNumber] as? NSNumber
-                    if type == .typeSymbolicLink || (rootDevice != nil && device != rootDevice) {
+                    let infoFromDisk = try metadata(item)
+                    let type = infoFromDisk.st_mode & mode_t(S_IFMT)
+                    if type == mode_t(S_IFLNK) || infoFromDisk.st_dev != rootDevice {
                         omitted += 1; continue
                     }
                     let info = try item.resourceValues(forKeys: [.isUbiquitousItemKey, .isPackageKey])
                     if info.isUbiquitousItem == true || (!includePackages && info.isPackage == true) {
                         omitted += 1; continue
                     }
-                    if type == .typeDirectory {
+                    if type == mode_t(S_IFDIR) {
                         if sizes[name] == nil { sizes[name] = 0 }
                         pending.append((item, name))
-                    } else if type == .typeRegular {
-                        guard let size = (attributes[.size] as? NSNumber)?.int64Value, size >= 0 else {
+                    } else if type == mode_t(S_IFREG) {
+                        let size = Int64(infoFromDisk.st_size)
+                        guard size >= 0 else {
                             inaccessible += 1; continue
                         }
                         let sum = sizes[name, default: 0].addingReportingOverflow(size)
@@ -105,11 +124,10 @@ enum FolderGrowth {
     }
 
     private static func rootIdentity(_ url: URL, info: URLResourceValues) throws -> String {
-        let values = try FileManager.default.attributesOfItem(atPath: url.path)
-        guard let inode = values[.systemFileNumber] as? NSNumber,
-              let device = values[.systemNumber] as? NSNumber else { throw CocoaError(.fileReadUnknown) }
-        let volume = info.volumeUUIDString ?? device.stringValue
-        return "\(volume)|\(inode)"
+        let disk = try metadata(url)
+        guard (disk.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else { throw CocoaError(.fileReadNoPermission) }
+        let volume = info.volumeUUIDString ?? String(disk.st_dev)
+        return "\(volume)|\(disk.st_ino)"
     }
 
     static func compare(_ current: FolderGrowthSnapshot, with baseline: FolderGrowthSnapshot) -> [FolderGrowthRow]? {
