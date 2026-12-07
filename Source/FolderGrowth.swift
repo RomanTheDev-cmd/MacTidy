@@ -56,7 +56,7 @@ enum FolderGrowth {
 
     /// Compare symlink metadata, not URL spellings: Darwin may normalise a path
     /// differently without redirecting it to another directory.
-    private static func firstSymlink(_ url: URL) throws -> String? {
+    static func firstSymlink(_ url: URL) throws -> String? {
         var path = ""
         for component in url.path.split(separator: "/") {
             path += "/" + component
@@ -64,7 +64,19 @@ enum FolderGrowth {
             guard path.withCString({ lstat($0, &disk) }) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-            if (disk.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) { return path }
+            if (disk.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+                #if os(macOS)
+                // macOS exposes its private temporary roots through fixed system
+                // aliases. Accept only the actual stock destinations.
+                if path == "/var" || path == "/tmp" {
+                    if let resolved = path.withCString({ realpath($0, nil) }) {
+                        defer { free(resolved) }
+                        if String(cString: resolved) == "/private" + path { continue }
+                    }
+                }
+                #endif
+                return path
+            }
         }
         return nil
     }

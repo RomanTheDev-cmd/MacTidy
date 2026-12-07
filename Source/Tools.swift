@@ -74,13 +74,13 @@ enum DuplicateFinder {
     }
     static func metadata(_ url: URL) throws -> Item? {
         let v = try URL(fileURLWithPath: url.path).resourceValues(forKeys: keys)
-        guard v.isRegularFile == true, v.isSymbolicLink == false, v.isUbiquitousItem == false,
+        guard v.isRegularFile == true, v.isSymbolicLink != true, v.isUbiquitousItem != true,
               let size = v.fileSize, Int64(size) >= minimumSize,
               let fileID = v.fileResourceIdentifier, let volumeID = v.volumeIdentifier else { return nil }
         return Item(url: url, stamp: try Scanner.stamp(v), identity: "\(volumeID)|\(fileID)", size: Int64(size))
     }
     private static func unchanged(_ item: Item) throws -> Bool {
-        guard !excluded(item.url), Scanner.canonical(item.url).path == item.url.path,
+        guard !excluded(item.url), try FolderGrowth.firstSymlink(item.url) == nil,
               let current = try metadata(item.url) else { return false }
         return current.stamp == item.stamp && current.identity == item.identity
     }
@@ -115,10 +115,10 @@ enum DuplicateFinder {
     }
     static func scan(_ root: URL) throws -> DuplicateReport {
         let root = root.standardizedFileURL
-        guard !excluded(root), Scanner.canonical(root).path == root.path else { throw CleanerError(message: L("toolsRootError")) }
+        guard !excluded(root), try FolderGrowth.firstSymlink(root) == nil else { throw CleanerError(message: L("toolsRootError")) }
         try Scanner.validateRoot(root)
         let rootValues = try root.resourceValues(forKeys: keys)
-        guard rootValues.isUbiquitousItem == false, rootValues.isPackage != true else { throw CleanerError(message: L("toolsRootError")) }
+        guard rootValues.isUbiquitousItem != true, rootValues.isPackage != true else { throw CleanerError(message: L("toolsRootError")) }
         var report = DuplicateReport()
         var errors = 0
         var buckets: [Int64: [Item]] = [:]
@@ -130,7 +130,7 @@ enum DuplicateFinder {
             report.examined += 1
             do {
                 let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: keys)
-                if excluded(url) || values.isUbiquitousItem != false || values.isSymbolicLink != false || values.isPackage == true {
+                if excluded(url) || values.isUbiquitousItem == true || values.isSymbolicLink == true || values.isPackage == true {
                     enumerator.skipDescendants(); report.skipped += 1; continue
                 }
                 if values.isDirectory == true { continue }
