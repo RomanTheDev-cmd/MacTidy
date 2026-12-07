@@ -237,8 +237,10 @@ enum ResultSort: String, CaseIterable {
 }
 @MainActor final class Model: ObservableObject {
     @Published var folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-    @Published var threshold: Int64 = 100_000_000
-    @Published var enabled = Set(CleanupCategory.allCases.filter { $0 != .developer })
+    @Published var threshold: Int64 = ScanPreferences.threshold() { didSet { ScanPreferences.save(threshold: threshold) } }
+    @Published var enabled = Set(ScanPreferences.categories(allowed: Set(CleanupCategory.allCases.map(\.rawValue)), fallback: Set(CleanupCategory.allCases.filter { $0 != .developer }.map(\.rawValue))).compactMap(CleanupCategory.init(rawValue:))) {
+        didSet { ScanPreferences.save(categories: Set(enabled.map(\.rawValue))) }
+    }
     @Published var category: CleanupCategory?
     @Published var candidates: [Candidate] = []
     @Published var selected: Set<String> = []
@@ -247,6 +249,7 @@ enum ResultSort: String, CaseIterable {
     @Published var cleaning = false
     @Published var hasScanned = false
     @Published var completed: Set<CleanupCategory> = []
+    @Published var scanNotes: [String] = []
     @Published var currentCategory: CleanupCategory?
     @Published var search = ""
     @Published var sort = ResultSort.size
@@ -280,12 +283,12 @@ enum ResultSort: String, CaseIterable {
     var hiddenSelection: Int { selected.subtracting(Set(visible.map(\.id))).count }
     init() { refreshDisk() }
     func refreshDisk() {
-        if let current = DiskCapacity.current() { capacity = current }
+        if let current = DiskCapacity.current() { capacity = current; SpaceHistory.record(current) }
     }
     func reset() {
         guard !cleaning else { return }
         cancel(); candidates = []; selected = []; focused = nil; completed = []; hasScanned = false
-        search = ""; category = nil; error = nil; status = L("s090")
+        search = ""; category = nil; scanNotes = []; error = nil; status = L("s090")
     }
     func cancel() {
         guard !cleaning else { return }
@@ -298,7 +301,11 @@ enum ResultSort: String, CaseIterable {
     func chooseFolder() {
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
         panel.prompt = L("s091"); panel.directoryURL = folder
-        if panel.runModal() == .OK, let url = panel.url { folder = url; reset() }
+        if panel.runModal() == .OK, let url = panel.url {
+            let resolved = Scanner.canonical(url)
+            guard Scanner.personalScanRootAllowed(resolved) else { error = L("cleanupProtectedRoot"); return }
+            folder = resolved; reset()
+        }
     }
     func scan() {
         guard !cleaning, !enabled.isEmpty else { return }
@@ -318,7 +325,7 @@ enum ResultSort: String, CaseIterable {
             do {
                 let result = try await task.value
                 guard generation == token else { return }
-                candidates = result.candidates; completed = result.completed; hasScanned = true
+                candidates = result.candidates; completed = result.completed; scanNotes = result.notes; hasScanned = true
                 status = L("s094" , candidates.count)
                 if result.unavailableChosenFolder { error = L("s002", displayPath(config.folder)) }
             } catch is CancellationError { if generation == token { status = L("s008") } }
@@ -334,11 +341,14 @@ enum ResultSort: String, CaseIterable {
     func restoreExclusions() { excluded = []; UserDefaults.standard.removeObject(forKey: "excludedPaths"); reset() }
     func trash() {
         guard !cleaning, !busy, !picked.isEmpty else { return }
-        let items = picked; cleaning = true; error = nil; status = L("s097")
+        let items = picked; let currentExclusions = excluded
+        cleaning = true; error = nil; status = L("s097")
         Task {
-            let result = await Task.detached(priority: .userInitiated) { Audit.trash(items) }.value
+            let result = await Task.detached(priority: .userInitiated) { Audit.trash(items, excluded: currentExclusions) }.value
             candidates.removeAll { result.removed.contains($0.id) }; selected.subtract(result.removed)
             if let focused, result.removed.contains(focused) { self.focused = nil }
+            MaintenanceHistory.record(source: "cleanup", moved: result.removed.count, failed: result.failures.count,
+                                      estimatedBytes: items.filter { result.removed.contains($0.id) }.reduce(0) { $0 + $1.entry.size })
             cleaning = false; refreshDisk()
             status = L("s098" , result.removed.count)
             if !result.failures.isEmpty { error = result.failures.prefix(10).joined(separator: "\n") }
@@ -369,7 +379,7 @@ enum ResultSort: String, CaseIterable {
     @Published var showSupport = false
     @Published var page: MacSpacePage = .cleanup
 }
-enum MacSpacePage: Hashable { case cleanup, applications, antivirus }
+enum MacSpacePage: Hashable { case cleanup, applications, antivirus, tools }
 extension Notification.Name { static let showApplications = Notification.Name("MacSpaceShowApplications") }
 /// Other windows open app review through this: it brings the main window forward on its Applications tab.
 @MainActor enum ApplicationsRoute {
@@ -386,6 +396,7 @@ struct ContentView: View {
     @StateObject private var updater = UpdateModel()
     @StateObject private var antivirus = AntivirusModel()
     @StateObject private var applications = ApplicationsModel()
+    @StateObject private var spaceTools = SpaceToolsModel()
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -397,6 +408,7 @@ struct ContentView: View {
             Group {
                 if ui.page == .antivirus { AntivirusView(model: antivirus).transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .trailing))) }
                 else if ui.page == .applications { ApplicationsView(m: applications).transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96))) }
+                else if ui.page == .tools { SpaceToolsView(model: spaceTools, disk: m) }
                 else if !m.hasScanned && !m.busy { welcome.transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98))) }
                 else { review.transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom))) }
             }
@@ -420,14 +432,14 @@ struct ContentView: View {
             m.weeklyResult = WeeklySchedule.lastResult()
         }
         .onReceive(NotificationCenter.default.publisher(for: .init("MacTidyLanguageUpdated"))) { _ in
-            m.objectWillChange.send(); applications.objectWillChange.send()
+            m.objectWillChange.send(); applications.objectWillChange.send(); spaceTools.objectWillChange.send()
         }
         .onReceive(NotificationCenter.default.publisher(for: .showApplications)) { _ in
             ApplicationsRoute.pending = false; ui.page = .applications
         }
         .onAppear { if ApplicationsRoute.pending { ApplicationsRoute.pending = false; ui.page = .applications } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            m.weeklyEnabled = WeeklySchedule.enabled; m.cleanupCadence = WeeklySchedule.cadence; m.weeklyResult = WeeklySchedule.lastResult(); m.refreshDisk()
+            m.weeklyEnabled = WeeklySchedule.enabled; m.cleanupCadence = WeeklySchedule.cadence; m.weeklyResult = WeeklySchedule.lastResult(); m.refreshDisk(); spaceTools.refreshHistory()
         }
         .onChange(of: m.weeklyEnabled) { enabled in
             if enabled && !UserDefaults.standard.bool(forKey: "weeklyAccessGuideSeen-v1") {
@@ -460,6 +472,7 @@ struct ContentView: View {
             NavigationPill(title: L("s256"), symbol: "sparkles", selected: ui.page == .cleanup) { ui.page = .cleanup }
             NavigationPill(title: L("s014"), symbol: "square.grid.2x2", selected: ui.page == .applications) { ui.page = .applications }
             NavigationPill(title: L("s255"), symbol: "shield.lefthalf.filled", selected: ui.page == .antivirus) { ui.page = .antivirus }
+            NavigationPill(title: L("toolsTab"), symbol: "wrench.and.screwdriver", selected: ui.page == .tools) { ui.page = .tools }
         }
         .padding(4)
         .background(.regularMaterial, in: Capsule())
@@ -582,6 +595,16 @@ struct ContentView: View {
                 }
             }
             if m.busy { ProgressView().controlSize(.small) }
+            if !m.scanNotes.isEmpty && !m.busy {
+                DisclosureGroup {
+                    ScrollView { VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(m.scanNotes.prefix(50).enumerated()), id: \.offset) { entry in
+                            Text(entry.element).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 100)
+                } label: { Label(L("cleanupWarnings", m.scanNotes.count), systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+            if !m.busy && m.hasScanned { Text(m.status).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
             resultList
             if m.hasScanned { actionBar }
         }
@@ -615,10 +638,14 @@ struct ContentView: View {
                 if m.visible.isEmpty {
                     VStack(spacing: 13) {
                         if m.busy { ProgressView().controlSize(.large) }
-                        else { Image(systemName: "checkmark.circle").font(.system(size: 38, weight: .ultraLight)).foregroundStyle(.secondary) }
-                        Text(m.busy ? L("s122") : L("s123")).font(.title3.weight(.semibold))
-                        Text(m.busy ? (m.currentCategory?.title ?? L("s125")) : L("s126"))
-                            .font(.callout).foregroundStyle(.secondary)
+                        else { Image(systemName: m.candidates.isEmpty ? (m.scanNotes.isEmpty ? "checkmark.circle" : "exclamationmark.triangle") : "magnifyingglass").font(.system(size: 38, weight: .ultraLight)).foregroundStyle(.secondary) }
+                        Text(m.busy ? L("s122") : (!m.candidates.isEmpty ? L("cleanupFilteredEmpty") : (!m.scanNotes.isEmpty ? L("cleanupPartial") : L("s123")))).font(.title3.weight(.semibold))
+                        if m.busy || (m.candidates.isEmpty && m.scanNotes.isEmpty) {
+                            Text(m.busy ? (m.currentCategory?.title ?? L("s125")) : L("s126")).font(.callout).foregroundStyle(.secondary)
+                        }
+                        if !m.busy && !m.candidates.isEmpty {
+                            Button(L("cleanupResetFilter")) { m.search = ""; m.category = nil }
+                        }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {

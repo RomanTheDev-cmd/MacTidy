@@ -41,7 +41,7 @@ struct WeeklyCleanup {
     // Finder metadata: .localized keeps the localized folder name ("Загрузки").
     static let preservedNames: Set<String> = [".localized", ".DS_Store"]
     // Browsers keep unfinished downloads under these extensions.
-    static let partialDownloadExtensions: Set<String> = ["crdownload", "download", "part", "partial", "opdownload"]
+    static let partialDownloadExtensions = Scanner.partialExtensions
     // Leave items changed in the last few minutes; they may still be downloading.
     static let recentGrace: TimeInterval = 10 * 60
 
@@ -83,6 +83,7 @@ struct WeeklyCleanup {
         var failures: [String] = []
         do {
             let root = Scanner.canonical(requestedRoot)
+            guard root.path == requestedRoot.standardizedFileURL.path else { throw CleanerError(message: L("cleanupProtectedRoot")) }
             try Scanner.validateRoot(root)
             let children = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             for item in children {

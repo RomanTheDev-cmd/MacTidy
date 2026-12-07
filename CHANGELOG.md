@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.0.0
+
+- Add explicit folder baselines that show which top-level items grew, shrank, appeared or disappeared since the previous saved measurement. The comparison is read-only. Missing access, changed scope, a replaced disk or a truncated scan cannot overwrite a valid baseline.
+- Skip full duplicate reads when sampled regions already differ; always verify positives with a full hash. No automatic duplicate deletion.
+- Recheck exclusions before moving selected files or their containing directories to Trash, and decline redirected personal storage roots.
+- Add repeatable macOS CI and a portable test suite that checks the unchanged 3.0.6 update manifest parser, canonical asset names, signed-asset metadata, unchanged package script and bundle IDs. A real signed installer remains a separate release step.
+
+- Add a Tools tab with up to 180 days of local storage history and a 30-observation chart of immediately free disk space.
+- Add read-only duplicate file review in a selected directory using size and full SHA-256 hashing, with cancellation, hard-link deduplication, search and Finder reveal. No files are deleted.
+- Add local manual cleanup history, persistent scan preferences, explicit partial-scan warnings and empty-filter recovery.
+- Protect partial downloads in manual review, protect system folders from custom scans, share exclusions with storage review, and recognize iCloud packages correctly.
+- Clear stale update offers after failed checks and move update hashing/signature verification off the main actor.
+- Preserve the existing signed update protocol, bundle IDs, preferences, schedule and installer asset names.
+
 ## 3.0.6
 
 - Keep folders containing unfinished or recently modified downloads and preserve the selected cleanup schedule across runs.

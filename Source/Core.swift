@@ -39,6 +39,23 @@ struct CleanerError: LocalizedError {
     var errorDescription: String? { message }
 }
 struct Scanner {
+    static let partialExtensions: Set<String> = ["crdownload", "download", "part", "partial", "opdownload"]
+    static let protectedPackageExtensions: Set<String> = ["app", "photoslibrary", "musiclibrary", "imovielibrary", "bundle", "framework", "plugin", "vst", "vst3", "component", "kext", "xcodeproj", "xcworkspace", "sparsebundle", "backupdb"]
+    static func unfinished(_ url: URL, root: URL) -> Bool {
+        guard isInside(url, root: root) else { return false }
+        let relative = url.pathComponents.dropFirst(root.pathComponents.count)
+        return relative.contains { partialExtensions.contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) }
+    }
+    static func personalScanRootAllowed(_ url: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        let path = url.standardizedFileURL.path
+        let personal = home.standardizedFileURL.path
+        let volume = path.hasPrefix("/Volumes/") && path != "/Volumes/.timemachine" && !path.hasPrefix("/Volumes/.timemachine/")
+        let blocked = [personal + "/Library", personal + "/.Trash", personal + "/Applications"]
+        let protectedComponent = url.pathComponents.contains { component in
+            protectedPackageExtensions.contains((component as NSString).pathExtension.lowercased()) || partialExtensions.contains((component as NSString).pathExtension.lowercased())
+        }
+        return (path == personal || path.hasPrefix(personal + "/") || volume) && !protectedComponent && !blocked.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
     static let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .isUbiquitousItemKey, .fileSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey, .fileResourceIdentifierKey]
     static func canonical(_ url: URL) -> URL {
         guard let resolved = realpath(url.path, nil) else { return url.resolvingSymlinksInPath() }
@@ -127,7 +144,9 @@ struct Scanner {
                         if v.isDirectory == true { e.skipDescendants() }
                         continue
                     }
-                    if v.isDirectory == true && ["Library", "System", "Applications", "node_modules", ".git"].contains(u.lastPathComponent) { e.skipDescendants(); continue }
+                    if unfinished(u, root: root) || (v.isDirectory == true && (["Library", "System", "Applications", "node_modules", ".git", ".svn"].contains(u.lastPathComponent) || protectedPackageExtensions.contains(u.pathExtension.lowercased()))) {
+                        if v.isDirectory == true { e.skipDescendants() }; continue
+                    }
                     if v.isRegularFile == true, Int64(v.fileSize ?? 0) >= threshold {
                         result.entries.append(Entry(url: u, size: Int64(v.fileSize ?? 0), stamp: try stamp(v), directory: false))
                     }
@@ -158,6 +177,7 @@ struct Cleaner {
             }
             current = try Scanner.measure(u).stamp
         case .large:
+            guard !Scanner.unfinished(u, root: root) else { throw CleanerError(message: L("cleanupUnfinished")) }
             guard v.isRegularFile == true else { throw CleanerError(message: L("s084")) }
             current = try Scanner.stamp(v)
         }

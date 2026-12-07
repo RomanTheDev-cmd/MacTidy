@@ -103,7 +103,14 @@ struct Audit {
         for category in CleanupCategory.allCases where config.categories.contains(category) {
             try Task.checkCancellation()
             progress(category)
-            let root = Scanner.canonical(root(for: category, config: config))
+            let requested = root(for: category, config: config).standardizedFileURL
+            let root = Scanner.canonical(requested)
+            // A redirected default folder must not silently broaden a destructive scan.
+            guard root.path == requested.path else {
+                result.notes.append("\(category.title): \(L("cleanupProtectedRoot"))")
+                if category == .large { result.unavailableChosenFolder = true }
+                continue
+            }
             // Missing optional system folders are normal; an unavailable custom folder is an error.
             if category != .large && !FileManager.default.fileExists(atPath: root.path) {
                 let parent = root.deletingLastPathComponent()
@@ -132,7 +139,7 @@ struct Audit {
                 result.completed.insert(category)
             } catch is CancellationError { throw CancellationError() }
               catch {
-                  if category == .large { result.unavailableChosenFolder = true }
+                  if category == .large { result.unavailableChosenFolder = true; result.notes.append("\(category.title): \(error.localizedDescription)") }
                   else { result.notes.append("\(category.title): \(error.localizedDescription)") }
               }
         }
@@ -153,9 +160,14 @@ struct Audit {
             return true
         }.sorted { $0.entry.size == $1.entry.size ? $0.id < $1.id : $0.entry.size > $1.entry.size }
     }
-    static func trash(_ items: [Candidate], move: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> TrashResult {
+    static func trash(_ items: [Candidate], excluded: Set<String> = [], move: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> TrashResult {
         var result = TrashResult()
         for item in deduplicate(items) {
+            guard !Self.excluded(item.entry.url, paths: excluded),
+                  !item.entry.directory || !excluded.contains(where: { $0.hasPrefix(item.id + "/") }) else {
+                result.failures.append("\(item.entry.url.lastPathComponent): \(L("cleanupExcluded"))")
+                continue
+            }
             let partial = Cleaner.trash([item.entry], root: item.root, mode: item.mode, cacheRoot: item.root, move: move)
             result.removed.formUnion(partial.removed); result.failures += partial.failures
         }

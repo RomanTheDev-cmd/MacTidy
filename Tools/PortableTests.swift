@@ -1,0 +1,98 @@
+import Foundation
+
+@main enum PortableTests {
+    static func main() throws {
+        var passes = 0
+        func check(_ condition: Bool, _ name: String) {
+            precondition(condition, name); passes += 1
+            print("PASS: \(name)")
+        }
+
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("MacSpacePortable-\(UUID().uuidString)")
+        try fm.createDirectory(at: root.appendingPathComponent("Media"), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        func write(_ path: String, bytes: Int) throws {
+            try Data(repeating: 42, count: bytes).write(to: root.appendingPathComponent(path))
+        }
+        try write("Media/clip", bytes: 1024)
+        try write("old.bin", bytes: 122)
+        try write("private.bin", bytes: 8000)
+        try fm.createSymbolicLink(at: root.appendingPathComponent("alias"), withDestinationURL: root.appendingPathComponent("private.bin"))
+        let scope: Set<String> = ["private.bin"]
+        let skip: @Sendable (URL) -> Bool = { $0.lastPathComponent == "private.bin" }
+        let before = try FolderGrowth.snapshot(root: root, exclusionPaths: scope, excluding: skip)
+        check(before.complete, "folder baseline is complete")
+        check(before.sizes == ["Media": 1024, "old.bin": 122] && before.omitted == 2, "top-level groups, links and exclusions")
+        try write("Media/clip", bytes: 8124)
+        try fm.removeItem(at: root.appendingPathComponent("old.bin"))
+        try write("new.bin", bytes: 230)
+        let after = try FolderGrowth.snapshot(root: root, exclusionPaths: scope, excluding: skip)
+        let delta = FolderGrowth.compare(after, with: before) ?? []
+        check(delta.map(\.name) == ["Media", "new.bin", "old.bin"], "growth ranked by byte impact")
+        check(delta.map(\.delta) == [7100,230,-122], "growing, added and removed rows are distinct")
+        let limited = try FolderGrowth.snapshot(root: root, limit: 1, exclusionPaths: scope, excluding: skip)
+        check(limited.limited && FolderGrowth.compare(limited, with: before) == nil, "partial scan cannot imply false removals")
+        let changedScope = try FolderGrowth.snapshot(root: root, excluding: { _ in false })
+        check(FolderGrowth.compare(changedScope, with: before) == nil, "changed exclusions cannot imply real growth")
+        let alias = root.appendingPathComponent("root-alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: root)
+        do {
+            _ = try FolderGrowth.snapshot(root: alias, excluding: { _ in false })
+            preconditionFailure("alias should not be used as scan root")
+        } catch { check(true, "redirected scan root refused") }
+        let suite = "MacSpace.Portable.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        check(FolderGrowth.save(before, defaults: defaults), "complete scan can be saved")
+        check(!FolderGrowth.save(limited, defaults: defaults) && FolderGrowth.load(defaults) == before,
+              "partial result does not overwrite a valid baseline")
+        ScanPreferences.save(categories: [], defaults: defaults)
+        check(ScanPreferences.categories(allowed: ["caches"], fallback: ["caches"], defaults: defaults).isEmpty,
+              "intentional empty cleanup selection survives reload")
+        ScanPreferences.save(threshold: 500_000_000, defaults: defaults)
+        check(ScanPreferences.threshold(defaults) == 500_000_000, "custom threshold survives reload")
+        MaintenanceHistory.record(source: "cleanup", moved: 3, failed: 0, estimatedBytes: 950, defaults: defaults)
+        check(MaintenanceHistory.load(defaults).first?.estimatedBytes == 950, "local activity preserves logical bytes")
+        MaintenanceHistory.clear(defaults)
+        check(MaintenanceHistory.load(defaults).isEmpty, "clearing activity clears only local history")
+
+        let version = "4.0.0"
+        let file = "MacSpace-\(version)-arm64.pkg"
+        let oldFile = "MacTidy-\(version)-arm64.pkg"
+        let current = AppVersion("3.0.6")!
+        func asset(_ name: String, _ size: Int, digest: String? = "sha256:" + String(repeating: "a", count: 64),
+                   host: String = "github.com") -> [String: Any] {
+            var value: [String: Any] = ["name": name, "size": size,
+                "browser_download_url": "https://\(host)/RomanTheDev-cmd/MacTidy/releases/download/v\(version)/\(name)"]
+            value["digest"] = digest
+            return value
+        }
+        func release(_ assets: [[String: Any]], draft: Bool = false, prerelease: Bool = false) throws -> Data {
+            try JSONSerialization.data(withJSONObject: ["tag_name":"v\(version)", "draft": draft, "prerelease": prerelease, "assets": assets])
+        }
+        let good = [asset(file, 200_000), asset(file + ".sig", 64)]
+        let both = good + [asset(oldFile, 200_000), asset(oldFile + ".sig", 64)]
+        let transition = try AvailableUpdate.parse(release(both), current: current)
+        check(transition?.version.description == version && transition?.package.name == file, "3.0.6 to 4.0.0 signed-asset manifest shape")
+        let legacy = try AvailableUpdate.parse(release(Array(both.suffix(2))), current: current)
+        check(legacy?.package.name == oldFile, "legacy installer filename still accepted")
+        let equal = try AvailableUpdate.parse(release(both), current: AppVersion(version)!)
+        check(equal == nil, "installed release is not reoffered")
+        let draft = try AvailableUpdate.parse(release(both, draft: true), current: current)
+        let pre = try AvailableUpdate.parse(release(both, prerelease: true), current: current)
+        check(draft == nil && pre == nil, "drafts and prereleases do not reach stable users")
+        for (name, assets) in [
+            ("missing signature", [good[0]]),
+            ("signature length", [good[0], asset(file + ".sig", 12)]),
+            ("missing package hash", [asset(file,200_000,digest:nil),good[1]]),
+            ("wrong serving origin", [asset(file,200_000,host:"example.invalid"),good[1]])
+        ] {
+            do {
+                _ = try AvailableUpdate.parse(release(assets), current: current)
+                preconditionFailure("invalid manifest accepted: \(name)")
+            } catch UpdateError.invalidRelease { check(true, "rejects \(name)") }
+        }
+        print("\(passes) portable checks passed")
+    }
+}

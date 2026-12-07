@@ -35,7 +35,7 @@ import AppKit
     func size(_ kind: StorageKind) -> Int64 { snapshot.totals[kind] ?? 0 }
     func count(_ kind: StorageKind) -> Int { snapshot.counts[kind] ?? 0 }
     func choose(_ kind: StorageKind) { self.kind = kind; selected = []; search = "" }
-    func cancel() { worker?.cancel(); worker = nil; generation = UUID(); busy = false }
+    func cancel() { worker?.cancel(); worker = nil; generation = UUID(); busy = false; status = L("s008") }
     func scan() {
         guard !cleaning else { return }
         cancel()
@@ -49,8 +49,9 @@ import AppKit
         generation = token
         let home = FileManager.default.homeDirectoryForCurrentUser
         let own = Bundle.main.bundleIdentifier
+        let excluded = Set(UserDefaults.standard.stringArray(forKey: "excludedPaths") ?? [])
         let task: Task<StorageSnapshot, Error> = Task.detached(priority: .userInitiated) {
-            try StorageScanner.scan(home: home, ownBundleID: own)
+            try StorageScanner.scan(home: home, ownBundleID: own, excluded: excluded)
         }
         worker = task
         Task { await finish(task, token: token) }
@@ -71,8 +72,11 @@ import AppKit
         let files = requested ?? picked
         guard !busy, !cleaning, !files.isEmpty, files.allSatisfy({ $0.kind.reviewable }) else { return }
         cleaning = true; error = nil
+        let excluded = Set(UserDefaults.standard.stringArray(forKey: "excludedPaths") ?? [])
         Task {
-            let result = await Task.detached(priority: .userInitiated) { StorageScanner.trash(files) }.value
+            let result = await Task.detached(priority: .userInitiated) { StorageScanner.trash(files, excluded: excluded) }.value
+            MaintenanceHistory.record(source: "storage", moved: result.removed.count, failed: result.failures.count,
+                                      estimatedBytes: files.filter { result.removed.contains($0.id) }.reduce(0) { $0 + $1.entry.size })
             let removedFiles = snapshot.files.filter { result.removed.contains($0.id) }
             for file in removedFiles {
                 snapshot.totals[file.kind, default: 0] -= file.entry.size
@@ -162,8 +166,10 @@ struct StorageView: View {
                     Spacer(minLength: 0)
                 }
             }.frame(height: 12).clipShape(Capsule())
-            Text(m.busy ? (m.status.isEmpty ? L("s170") : m.status) : (m.hasScanned ? L("s171", m.snapshot.files.count + m.snapshot.apps.count) : L("s170")))
-                .font(.caption).foregroundStyle(.secondary)
+            Text(m.status.isEmpty ? L("s170") : m.status).font(.caption).foregroundStyle(.secondary)
+            if m.snapshot.skipped > 0 {
+                Label(L("cleanupSkipped", m.snapshot.skipped), systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+            }
             if m.capacity.reclaimable > 0 {
                 Text(L("s253", bytes(m.capacity.reclaimable)))
                     .font(.caption2).foregroundStyle(.secondary)
