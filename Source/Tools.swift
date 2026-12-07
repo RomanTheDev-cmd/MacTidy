@@ -113,9 +113,9 @@ enum DuplicateFinder {
         guard try unchanged(item) else { return nil }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
-    static func scan(_ root: URL) throws -> DuplicateReport {
+    static func scan(_ root: URL, exclusions: Set<String> = []) throws -> DuplicateReport {
         let root = root.standardizedFileURL
-        guard !excluded(root), try FolderGrowth.firstSymlink(root) == nil else { throw CleanerError(message: L("toolsRootError")) }
+        guard !excluded(root), !Audit.excluded(root, paths: exclusions), try FolderGrowth.firstSymlink(root) == nil else { throw CleanerError(message: L("toolsRootError")) }
         try Scanner.validateRoot(root)
         let rootValues = try root.resourceValues(forKeys: keys)
         guard rootValues.isUbiquitousItem != true, rootValues.isPackage != true else { throw CleanerError(message: L("toolsRootError")) }
@@ -130,12 +130,14 @@ enum DuplicateFinder {
             report.examined += 1
             do {
                 let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: keys)
-                if excluded(url) || values.isUbiquitousItem == true || values.isSymbolicLink == true || values.isPackage == true {
-                    enumerator.skipDescendants(); report.skipped += 1; continue
+                if excluded(url) || Audit.excluded(url, paths: exclusions) || Scanner.unfinished(url, root: root) ||
+                    values.isUbiquitousItem == true || values.isSymbolicLink == true || Scanner.protectedDirectory(url, values: values) {
+                    if values.isDirectory == true { enumerator.skipDescendants() }
+                    report.skipped += 1; continue
                 }
                 if values.isDirectory == true { continue }
                 if let item = try metadata(url), identities.insert(item.identity).inserted { buckets[item.size, default: []].append(item) }
-            } catch { report.skipped += 1; enumerator.skipDescendants() }
+            } catch { report.skipped += 1 }
         }
         report.skipped += errors
         for (size, items) in buckets where items.count > 1 {
@@ -183,6 +185,9 @@ enum DuplicateFinder {
     @Published private(set) var trashReport: FolderGrowthSnapshot?
     @Published private(set) var trashBusy = false
     @Published private(set) var trashError: String?
+    @Published var trashQuery = ""
+    @Published var trashAttentionOnly = false
+    @Published var trashPageSize = 25
     private var trashWork: Task<FolderGrowthSnapshot, Error>?
     private var trashGeneration = UUID()
     @Published private(set) var growthError: String?
@@ -197,7 +202,7 @@ enum DuplicateFinder {
     func scanTrash() {
         guard !trashBusy else { return }
         let token = UUID(); trashGeneration = token
-        trashBusy = true; trashError = nil; trashReport = nil
+        trashBusy = true; trashError = nil; trashReport = nil; trashPageSize = 25
         let work = Task.detached(priority: .utility) { try TrashReview.scan() }
         trashWork = work
         Task {
@@ -265,7 +270,8 @@ enum DuplicateFinder {
         let root = folder
         let token = UUID(); generation = token
         busy = true; report = nil; error = nil; search = ""
-        let task = Task.detached(priority: .utility) { try DuplicateFinder.scan(root) }
+        let exclusions = Set(UserDefaults.standard.stringArray(forKey: "excludedPaths") ?? [])
+        let task = Task.detached(priority: .utility) { try DuplicateFinder.scan(root, exclusions: exclusions) }
         worker = task
         Task {
             do {
@@ -423,8 +429,14 @@ struct SpaceToolsView: View {
                 if report.omitted > 0 {
                     Text(L("trashOmitted", report.omitted)).font(.caption).foregroundStyle(.secondary)
                 }
-                ForEach(TrashReview.largest(report)) { row in
+                Text(L("trashCaution")).font(.caption).foregroundStyle(.secondary)
+                TextField(L("toolsSearch"), text: $model.trashQuery)
+                Toggle(L("trashAttentionOnly"), isOn: $model.trashAttentionOnly)
+                let rows = TrashReview.reviewRows(report, query: model.trashQuery, attentionOnly: model.trashAttentionOnly)
+                Text(L("trashCount", min(model.trashPageSize, rows.count), rows.count)).font(.caption).foregroundStyle(.secondary)
+                ForEach(Array(rows.prefix(model.trashPageSize))) { row in
                     HStack {
+                        if row.needsAttention { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help(L("trashAttentionOnly")) }
                         Text(row.name).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Text(bytes(row.size)).monospacedDigit()
@@ -432,6 +444,9 @@ struct SpaceToolsView: View {
                             NSWorkspace.shared.activateFileViewerSelecting([report.root.appendingPathComponent(row.name)])
                         }.buttonStyle(.borderless)
                     }.font(.caption)
+                }
+                if rows.count > model.trashPageSize {
+                    Button(L("trashMore")) { model.trashPageSize += 25 }
                 }
             }
         }.padding(18).glassPanel(radius: 17)

@@ -369,7 +369,7 @@
   "growthForgetConfirm": "Forget the saved baseline? No files will be affected.",
   "trashReview": "What is still in Trash?",
   "trashMeasure": "Review Trash",
-  "trashHint": "Shows the largest items in this account’s local startup disk Trash. Nothing is moved, restored or deleted automatically.",
+  "trashHint": "Xem mọi mục đã đo trong Thùng rác cục bộ, kể cả mục ẩn. Không tự động di chuyển, khôi phục hay xóa mục nào.",
   "trashPartial": "This review is incomplete. Missing items must not be treated as empty space.",
   "trashEmpty": "No visible items in the local Trash.",
   "trashOmitted": "Skipped links, cloud or special items: {0}",
@@ -379,5 +379,9 @@
   "avScopeFolder": "Folder: {0}",
   "avScanFolder": "Scan Folder…",
   "avSkipped": "Locations not fully checked (access or scan limits): {0}.",
-  "avNoFindingIncomplete": "No findings recorded; this scan did not finish with full coverage."
+  "avNoFindingIncomplete": "No findings recorded; this scan did not finish with full coverage.",
+  "trashCaution": "Tên và phần mở rộng chỉ là gợi ý. Mục không được đánh dấu cũng có thể quan trọng; hãy kiểm tra trước khi dọn Thùng rác.",
+  "trashAttentionOnly": "Chỉ các mục có thể quan trọng",
+  "trashCount": "Hiển thị {0} trong {1} mục phù hợp.",
+  "trashMore": "Hiển thị thêm 25"
 }

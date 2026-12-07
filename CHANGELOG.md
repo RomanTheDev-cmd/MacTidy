@@ -2,6 +2,10 @@
 
 ## 4.0.0
 
+- Fix storage traversal so excluded files and symlinks cannot suppress sibling files. Respect excluded roots and report diagnostics in regression tests.
+- Review all measured local Trash items, including hidden files; search, paginate and flag potentially important documents, media, projects and archives. No flag constitutes approval to delete.
+- Apply shared exclusions and unfinished-download/package protections to duplicate review.
+
 - Add a read-only local Trash review showing largest items, incomplete access and Finder reveal. It never empties the Trash.
 - Add antivirus scanning of a selected local folder. Distinguish zero coverage, incomplete scan, size limits, and genuine detections; retain the scan scope and skipped count in local history. Recognize usable definition files and prevent overlapping database refresh and scanning.
 - Find more installers and common archive formats in an explicitly selected personal folder as well as Downloads. Prune excluded trees before scanning and skip app bundles, protected paths and in-progress downloads. Scheduled cleanup scope is unchanged.

@@ -369,7 +369,7 @@
   "growthForgetConfirm": "Forget the saved baseline? No files will be affected.",
   "trashReview": "What is still in Trash?",
   "trashMeasure": "Review Trash",
-  "trashHint": "Shows the largest items in this account’s local startup disk Trash. Nothing is moved, restored or deleted automatically.",
+  "trashHint": "Tinjau semua item terukur di Tong Sampah lokal, termasuk yang tersembunyi. Tidak ada yang dipindahkan, dipulihkan, atau dihapus otomatis.",
   "trashPartial": "This review is incomplete. Missing items must not be treated as empty space.",
   "trashEmpty": "No visible items in the local Trash.",
   "trashOmitted": "Skipped links, cloud or special items: {0}",
@@ -379,5 +379,9 @@
   "avScopeFolder": "Folder: {0}",
   "avScanFolder": "Scan Folder…",
   "avSkipped": "Locations not fully checked (access or scan limits): {0}.",
-  "avNoFindingIncomplete": "No findings recorded; this scan did not finish with full coverage."
+  "avNoFindingIncomplete": "No findings recorded; this scan did not finish with full coverage.",
+  "trashCaution": "Nama dan ekstensi hanya memberi petunjuk. Item tanpa tanda juga bisa penting; periksa sebelum mengosongkan Tong Sampah.",
+  "trashAttentionOnly": "Hanya item yang mungkin penting",
+  "trashCount": "Menampilkan {0} dari {1} item yang cocok.",
+  "trashMore": "Tampilkan 25 lagi"
 }

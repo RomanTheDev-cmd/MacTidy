@@ -92,7 +92,7 @@ final class DefinitionUpdateProbe: @unchecked Sendable {
         check(scanControl.isStopped && stoppable.terminationStatus != 0, "stopping a scan terminates its child process")
         let catalogs = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MACTIDY_LOCALIZATION_DIR"]!)
         let english = AppLocalization.shared.english
-        check(english.count == 381, "English fallback is complete")
+        check(english.count == 385, "English fallback is complete")
         for url in try FileManager.default.contentsOfDirectory(at: catalogs, includingPropertiesForKeys: nil) where url.pathExtension == "json" {
             let catalog = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
             check(Set(catalog.keys) == Set(english.keys) && english.allSatisfy { AppLocalization.tokens($0.value) == AppLocalization.tokens(catalog[$0.key] ?? "") }, "catalog keys and placeholders: " + url.lastPathComponent)
@@ -285,9 +285,15 @@ final class DefinitionUpdateProbe: @unchecked Sendable {
         let excludedReport = storageHome.appendingPathComponent("Documents/report.pdf")
         try write("storagehome/Downloads/video.mp4.download/payload.mp4")
         let filteredStorage = try StorageScanner.scan(home: storageHome, appRoots: [], ownBundleID: nil, excluded: [excludedReport.path])
-        check(!filteredStorage.files.contains { $0.entry.url == excludedReport || $0.entry.url.path.contains(".download/") }, "storage scan respects exclusions and unfinished downloads")
+        check(!filteredStorage.files.contains { $0.entry.url.path == excludedReport.path || $0.entry.url.path.contains(".download/") }, "storage scan respects exclusions and unfinished downloads")
+        check(filteredStorage.files.contains { $0.entry.url.lastPathComponent == "cache.db" } &&
+              filteredStorage.counts[.installers] == 1 && filteredStorage.counts[.archives] == 1 &&
+              filteredStorage.counts[.photos] == 1, "excluding one file preserves its siblings and other categories")
+        let excludedDownloads = try StorageScanner.scan(home: storageHome, appRoots: [], ownBundleID: nil,
+                                                         excluded: [storageHome.appendingPathComponent("Downloads").path])
+        check(!excludedDownloads.files.contains { $0.root.lastPathComponent == "Downloads" }, "excluded storage root is not enumerated")
         let overview = try StorageScanner.scan(home: storageHome, appRoots: [], ownBundleID: nil)
-        check(overview.counts[.documents] == 1 && overview.counts[.installers] == 1 && overview.counts[.archives] == 1 && overview.counts[.photos] == 1, "personal file types and packages classified")
+        check(overview.counts[.documents] == 1 && overview.counts[.installers] == 1 && overview.counts[.archives] == 1 && overview.counts[.photos] == 1, "personal file types and packages classified: \(overview.counts), paths: \(overview.files.map(\.id)), skipped: \(overview.skipped)")
         check(!overview.files.contains { $0.entry.url.path.contains("photoslibrary") || $0.entry.url.lastPathComponent == "outside.pdf" || $0.entry.url.lastPathComponent == ".secret.key" }, "protected packages, links and hidden files skipped")
         check(overview.files.contains { $0.kind == .other && $0.entry.url.lastPathComponent == "cache.db" } && StorageKind.other.reviewable && !StorageKind.applications.reviewable, "other personal files are reviewable; apps use their own window")
         let other = overview.files.first { $0.kind == .other }!

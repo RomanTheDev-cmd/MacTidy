@@ -44,7 +44,7 @@ struct Scanner {
     static func unfinished(_ url: URL, root: URL) -> Bool {
         guard isInside(url, root: root) else { return false }
         let relative = url.pathComponents.dropFirst(root.pathComponents.count)
-        return relative.contains { partialExtensions.contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) }
+        return relative.contains { partialExtensions.contains(($0 as NSString).pathExtension.lowercased()) }
     }
     static func personalScanRootAllowed(_ url: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
         let path = url.standardizedFileURL.path
@@ -153,7 +153,10 @@ struct Scanner {
             }
             for case let u as URL in e {
                 try Task.checkCancellation()
-                if excluding(u) { e.skipDescendants(); continue }
+                if excluding(u) {
+                    if (try? values(u).isDirectory) == true { e.skipDescendants() }
+                    continue
+                }
                 do {
                     let v = try values(u)
                     if v.isSymbolicLink == true || v.isUbiquitousItem == true {

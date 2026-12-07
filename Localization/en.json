@@ -369,7 +369,7 @@
   "growthForgetConfirm": "Forget the saved baseline? No files will be affected.",
   "trashReview": "What is still in Trash?",
   "trashMeasure": "Review Trash",
-  "trashHint": "Shows the largest items in this account’s local startup disk Trash. Nothing is moved, restored or deleted automatically.",
+  "trashHint": "Review all measured local Trash items, including hidden files. Nothing is moved, restored or deleted automatically.",
   "trashPartial": "This review is incomplete. Missing items must not be treated as empty space.",
   "trashEmpty": "No visible items in the local Trash.",
   "trashOmitted": "Skipped links, cloud or special items: {0}",
@@ -379,5 +379,9 @@
   "avScopeFolder": "Folder: {0}",
   "avScanFolder": "Scan Folder…",
   "avSkipped": "Locations not fully checked (access or scan limits): {0}.",
-  "avNoFindingIncomplete": "No findings recorded; this scan did not finish with full coverage."
+  "avNoFindingIncomplete": "No findings recorded; this scan did not finish with full coverage.",
+  "trashCaution": "Names and extensions can only suggest what deserves attention. Unmarked items may also be important; inspect them before emptying Trash.",
+  "trashAttentionOnly": "Potentially important items only",
+  "trashCount": "Showing {0} of {1} matching items.",
+  "trashMore": "Show 25 more"
 }

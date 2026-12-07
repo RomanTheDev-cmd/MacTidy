@@ -138,28 +138,48 @@ struct StorageScanner {
             catch { snapshot.skipped += 1; continue }
             let root = Scanner.canonical(requested)
             guard root.path == requested.standardizedFileURL.path else { snapshot.skipped += 1; continue }
+            guard !Audit.excluded(root, paths: excluded) else { continue }
             progress(name)
-            guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, _ in snapshot.skipped += 1; return true }) else {
-                snapshot.skipped += 1; continue
-            }
-            for case let url as URL in enumerator {
+            // Explicit directory traversal avoids skipDescendants on a regular file or a
+            // symbolic link. A skipped entry must never suppress its readable siblings.
+            var pending = [root]
+            while let directory = pending.popLast() {
                 try Task.checkCancellation()
+                let children: [URL]
                 do {
-                    let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: keys)
-                    if values.isSymbolicLink == true || values.isUbiquitousItem == true || Audit.excluded(url, paths: excluded) || Scanner.unfinished(url, root: root) { enumerator.skipDescendants(); continue }
-                    if values.isDirectory == true {
-                        if Scanner.protectedDirectory(url, values: values) { enumerator.skipDescendants() }
-                        continue
+                    guard Scanner.canonical(directory).path == directory.path,
+                          !Audit.excluded(directory, paths: excluded) else { snapshot.skipped += 1; continue }
+                    let directoryValues = try Scanner.values(directory)
+                    guard directoryValues.isDirectory == true, directoryValues.isSymbolicLink != true,
+                          directoryValues.isUbiquitousItem != true,
+                          directory == root || !Scanner.protectedDirectory(directory, values: directoryValues) else {
+                        snapshot.skipped += 1; continue
                     }
-                    guard values.isRegularFile == true, Scanner.isInside(url, root: root) else { continue }
-                    let size = Int64(values.fileAllocatedSize ?? values.fileSize ?? 0)
-                    let kind = classify(url)
-                    let entry = Entry(url: url, size: size, stamp: try Scanner.stamp(values), directory: false)
-                    snapshot.files.append(StorageFile(entry: entry, root: root, kind: kind, modified: values.contentModificationDate, created: values.creationDate, added: values.addedToDirectoryDate))
-                    snapshot.totals[kind, default: 0] += size
-                    snapshot.counts[kind, default: 0] += 1
-                } catch is CancellationError { throw CancellationError() }
-                  catch { snapshot.skipped += 1 }
+                    children = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+                } catch { snapshot.skipped += 1; continue }
+                for child in children {
+                    try Task.checkCancellation()
+                    let url = URL(fileURLWithPath: child.path)
+                    guard Scanner.isInside(url, root: root),
+                          !Audit.excluded(url, paths: excluded),
+                          !Scanner.unfinished(url, root: root) else { continue }
+                    do {
+                        let values = try url.resourceValues(forKeys: keys)
+                        guard values.isSymbolicLink != true, values.isUbiquitousItem != true else { continue }
+                        if values.isDirectory == true {
+                            if !Scanner.protectedDirectory(url, values: values) { pending.append(url) }
+                            continue
+                        }
+                        guard values.isRegularFile == true else { continue }
+                        let size = max(0, Int64(values.fileAllocatedSize ?? values.fileSize ?? 0))
+                        let kind = classify(url)
+                        let entry = Entry(url: url, size: size, stamp: try Scanner.stamp(values), directory: false)
+                        snapshot.files.append(StorageFile(entry: entry, root: root, kind: kind, modified: values.contentModificationDate, created: values.creationDate, added: values.addedToDirectoryDate))
+                        let (total, overflow) = snapshot.totals[kind, default: 0].addingReportingOverflow(size)
+                        snapshot.totals[kind] = overflow ? Int64.max : total
+                        snapshot.counts[kind, default: 0] += 1
+                    } catch { snapshot.skipped += 1 }
+                }
             }
         }
         progress(L("s014"))

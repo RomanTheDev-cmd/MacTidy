@@ -86,7 +86,7 @@ enum FolderGrowth {
     ]
 
     static func snapshot(root: URL, limit: Int = Self.limit, now: Date = Date(),
-                         exclusionPaths: Set<String> = [], includePackages: Bool = false,
+                         exclusionPaths: Set<String> = [], includePackages: Bool = false, includeHidden: Bool = false,
                          excluding: @Sendable (URL) -> Bool) throws -> FolderGrowthSnapshot {
         let requested = root.standardizedFileURL
         guard requested.isFileURL, limit > 0, !excluding(requested) else {
@@ -114,7 +114,7 @@ enum FolderGrowth {
                     inaccessible += 1; continue
                 }
                 children = try fm.contentsOfDirectory(at: next.directory, includingPropertiesForKeys: nil,
-                                                      options: [.skipsHiddenFiles])
+                                                      options: includeHidden ? [] : [.skipsHiddenFiles])
             } catch {
                 inaccessible += 1; continue
             }

@@ -83,6 +83,14 @@ import Foundation
         check(TrashReview.largest(localTrash).map(\.name) == ["video.mov", "note.txt"],
               "Trash review ranks only current account's items by size")
         check(fm.fileExists(atPath: trash.appendingPathComponent("video.mov").path), "Trash review never moves or deletes anything")
+        try Data(repeating: 3, count: 11).write(to: trash.appendingPathComponent(".hidden"))
+        try Data(repeating: 4, count: 120).write(to: trash.appendingPathComponent("project.blend"))
+        try Data(repeating: 5, count: 12).write(to: trash.appendingPathComponent("installer.pkg"))
+        let fullTrash = try TrashReview.scan(home: fakeHome)
+        check(fullTrash.sizes[".hidden"] == 11, "Trash review includes hidden items")
+        check(TrashReview.reviewRows(fullTrash).count == 5, "all measured Trash items can be reviewed")
+        check(TrashReview.reviewRows(fullTrash, query: "PROJECT").map(\.name) == ["project.blend"], "Trash search is case insensitive")
+        check(Set(TrashReview.reviewRows(fullTrash, attentionOnly: true).map(\.name)) == [".hidden", "project.blend", "video.mov", "note.txt"], "potentially important Trash items are highlighted")
         try fm.moveItem(at: trash, to: fakeHome.appendingPathComponent("retained"))
         try fm.createSymbolicLink(at: trash, withDestinationURL: root)
         do {
