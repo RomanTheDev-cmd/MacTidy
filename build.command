@@ -99,7 +99,7 @@ swiftc -O -swift-version 5 -parse-as-library Source/Localization.swift Source/Co
 cp -X Assets/MacSpace.icns "$app/Contents/Resources/MacSpaceIcon.icns"
 helper="$app/Contents/Library/LoginItems/MacTidyHelper.app"
 mkdir -p "$helper/Contents/MacOS"
-swiftc -O -swift-version 5 -parse-as-library Source/Localization.swift Source/Core.swift Source/Weekly.swift Source/WeeklyMain.swift -o "$helper/Contents/MacOS/MacTidyHelper" -framework Foundation -target "$(uname -m)-apple-macosx13.0"
+swiftc -O -swift-version 5 -parse-as-library Source/Localization.swift Source/Core.swift Source/FolderGrowth.swift Source/Weekly.swift Source/WeeklyMain.swift -o "$helper/Contents/MacOS/MacTidyHelper" -framework Foundation -target "$(uname -m)-apple-macosx13.0"
 mkdir -p "$helper/Contents/Resources"
 cp -RX Localization "$helper/Contents/Resources/"
 cp -X Source/HelperInfo.plist "$helper/Contents/Info.plist"

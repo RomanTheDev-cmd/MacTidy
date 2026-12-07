@@ -137,7 +137,7 @@ struct StorageScanner {
             do { try Scanner.validateRoot(requested) }
             catch { snapshot.skipped += 1; continue }
             let root = Scanner.canonical(requested)
-            guard root.path == requested.standardizedFileURL.path else { snapshot.skipped += 1; continue }
+            guard try FolderGrowth.firstSymlink(requested) == nil else { snapshot.skipped += 1; continue }
             guard !Audit.excluded(root, paths: excluded) else { continue }
             progress(name)
             // Explicit directory traversal avoids skipDescendants on a regular file or a
@@ -147,7 +147,7 @@ struct StorageScanner {
                 try Task.checkCancellation()
                 let children: [URL]
                 do {
-                    guard Scanner.canonical(directory).path == directory.path,
+                    guard try FolderGrowth.firstSymlink(directory) == nil,
                           !Audit.excluded(directory, paths: excluded) else { snapshot.skipped += 1; continue }
                     let directoryValues = try Scanner.values(directory)
                     guard directoryValues.isDirectory == true, directoryValues.isSymbolicLink != true,

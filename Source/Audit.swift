@@ -117,7 +117,7 @@ struct Audit {
             for requested in reviewRoots(for: category, config: config) {
                 let root = Scanner.canonical(requested)
                 // A redirected default folder must not silently broaden a destructive scan.
-                guard root.path == requested.path,
+                guard try FolderGrowth.firstSymlink(requested) == nil,
                       category != .large || Scanner.personalScanRootAllowed(root, home: config.home) else {
                     result.notes.append("\(category.title): \(L("cleanupProtectedRoot"))")
                     categoryComplete = false

@@ -62,6 +62,7 @@ enum FolderGrowth {
             path += "/" + component
             var disk = stat()
             guard path.withCString({ lstat($0, &disk) }) == 0 else {
+                if errno == ENOENT { return nil }
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
             if (disk.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {

@@ -83,7 +83,7 @@ struct WeeklyCleanup {
         var failures: [String] = []
         do {
             let root = Scanner.canonical(requestedRoot)
-            guard root.path == requestedRoot.standardizedFileURL.path else { throw CleanerError(message: L("cleanupProtectedRoot")) }
+            guard try FolderGrowth.firstSymlink(requestedRoot) == nil else { throw CleanerError(message: L("cleanupProtectedRoot")) }
             try Scanner.validateRoot(root)
             let children = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             for item in children {
