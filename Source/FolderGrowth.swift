@@ -28,6 +28,16 @@ struct FolderGrowthRow: Identifiable, Equatable, Sendable {
 }
 
 enum FolderGrowth {
+    enum ScanError: LocalizedError {
+        case invalidRoot, notLocalDirectory, replacedRoot
+        var errorDescription: String? {
+            switch self {
+            case .invalidRoot: return "The selected folder is excluded or redirected."
+            case .notLocalDirectory: return "The selected location is not a readable local folder."
+            case .replacedRoot: return "The selected folder changed during the scan."
+            }
+        }
+    }
     static let key = "MacSpace.folderGrowth.v1"
     static let limit = 100_000
     private static func metadata(_ url: URL) throws -> stat {
@@ -53,12 +63,12 @@ enum FolderGrowth {
                          excluding: @Sendable (URL) -> Bool) throws -> FolderGrowthSnapshot {
         let root = root.standardizedFileURL
         guard limit > 0, !excluding(root), canonical(root).path == root.path else {
-            throw CocoaError(.fileReadNoPermission)
+            throw ScanError.invalidRoot
         }
         let fm = FileManager.default
         let rootInfo = try root.resourceValues(forKeys: keys)
         guard rootInfo.isDirectory == true, rootInfo.isPackage != true, rootInfo.isUbiquitousItem != true else {
-            throw CocoaError(.fileReadNoPermission)
+            throw ScanError.notLocalDirectory
         }
         // File and volume identity reject baselines from a replaced folder or disk at the same path.
         let identity = try rootIdentity(root, info: rootInfo)
@@ -117,7 +127,7 @@ enum FolderGrowth {
         try Task.checkCancellation()
         let fresh = URL(fileURLWithPath: root.path)
         guard try rootIdentity(fresh, info: fresh.resourceValues(forKeys: keys)) == identity else {
-            throw CocoaError(.fileReadNoPermission)
+            throw ScanError.replacedRoot
         }
         return FolderGrowthSnapshot(root: root, identity: identity, exclusionPaths: exclusionPaths.sorted(), captured: now, sizes: sizes,
                                     inspected: inspected, omitted: omitted, inaccessible: inaccessible, limited: limited)
@@ -125,7 +135,7 @@ enum FolderGrowth {
 
     private static func rootIdentity(_ url: URL, info: URLResourceValues) throws -> String {
         let disk = try metadata(url)
-        guard (disk.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else { throw CocoaError(.fileReadNoPermission) }
+        guard (disk.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else { throw ScanError.notLocalDirectory }
         let volume = info.volumeUUIDString ?? String(disk.st_dev)
         return "\(volume)|\(disk.st_ino)"
     }

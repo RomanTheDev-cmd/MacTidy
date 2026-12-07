@@ -5,7 +5,7 @@ import Foundation
         var passes = 0
         func check(_ condition: Bool, _ name: String) {
             precondition(condition, name); passes += 1
-            print("PASS: \(name)")
+            fputs("PASS: \(name)\n", stderr)
         }
 
         let fm = FileManager.default
@@ -24,6 +24,7 @@ import Foundation
         try fm.createSymbolicLink(at: root.appendingPathComponent("alias"), withDestinationURL: root.appendingPathComponent("private.bin"))
         let scope: Set<String> = ["private.bin"]
         let skip: @Sendable (URL) -> Bool = { $0.lastPathComponent == "private.bin" }
+        fputs("INFO: measuring nested-folder fixture\n", stderr)
         let before = try FolderGrowth.snapshot(root: root, exclusionPaths: scope, excluding: skip)
         check(before.complete, "folder baseline is complete: inspected=\(before.inspected) inaccessible=\(before.inaccessible) omitted=\(before.omitted) groups=\(before.sizes)")
         check(before.sizes == ["Media": 1224, "old.bin": 122] && before.omitted == 3,
@@ -72,6 +73,7 @@ import Foundation
         try fm.createDirectory(at: trash, withIntermediateDirectories: true)
         try Data(repeating: 1, count: 530).write(to: trash.appendingPathComponent("video.mov"))
         try Data(repeating: 2, count: 40).write(to: trash.appendingPathComponent("note.txt"))
+        fputs("INFO: measuring local-trash fixture\n", stderr)
         let localTrash = try TrashReview.scan(home: fakeHome)
         check(TrashReview.largest(localTrash).map(\.name) == ["video.mov", "note.txt"],
               "Trash review ranks only current account's items by size")
