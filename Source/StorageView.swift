@@ -35,7 +35,14 @@ import AppKit
     func size(_ kind: StorageKind) -> Int64 { snapshot.totals[kind] ?? 0 }
     func count(_ kind: StorageKind) -> Int { snapshot.counts[kind] ?? 0 }
     func choose(_ kind: StorageKind) { self.kind = kind; selected = []; search = "" }
-    func cancel() { worker?.cancel(); worker = nil; generation = UUID(); busy = false; status = L("s008") }
+    func cancel() {
+        guard let worker else { return }
+        worker.cancel()
+        self.worker = nil
+        generation = UUID()
+        busy = false
+        status = L("s008")
+    }
     func scan() {
         guard !cleaning else { return }
         cancel()

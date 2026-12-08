@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.1
+
+- Avoid a disk overview crash when an incomplete disk-usage report repeats a child path, without double-counting it.
+- Keep completed storage scan results marked as completed when closing the window. Closing during a scan still cancels it.
+
 ## 4.0.0
 
 - Fix storage traversal so excluded files and symlinks cannot suppress sibling files. Respect excluded roots and report diagnostics in regression tests.

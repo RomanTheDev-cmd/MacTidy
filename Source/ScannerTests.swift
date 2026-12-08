@@ -217,6 +217,23 @@ final class DefinitionUpdateProbe: @unchecked Sendable {
         }
         let parsedDisk = DiskAudit.parse("100\t/System/Volumes/Data\n60\t/System/Volumes/Data/Library\n40\t/System/Volumes/Data/Users\n5\t/System/Volumes/Data/Users/name\n", root: DiskAudit.dataRoot)
         check(parsedDisk.0 == 102_400 && parsedDisk.1.map(\.url.lastPathComponent) == ["Library", "Users"], "disk overview parses only direct children and sorts largest first")
+        let partialDisk = DiskAudit.parse("6\t/System/Volumes/Data/Users\n9\t/System/Volumes/Data/Users\n100\t/System/Volumes/Data/Users/child\n4\t/System/Volumes/Data/Library\n", root: DiskAudit.dataRoot)
+        check(partialDisk.0 == nil && partialDisk.1.map(\.url.lastPathComponent) == ["Users", "Library"] &&
+              partialDisk.1.map(\.bytes) == [9216, 4096], "partial disk report keeps a unique measured row per direct child")
+        let storageModel = StorageModel()
+        storageModel.hasScanned = true
+        storageModel.status = L("s171", 0)
+        let completedStatus = storageModel.status
+        let completedGeneration = storageModel.generation
+        storageModel.cancel()
+        check(storageModel.hasScanned && storageModel.status == completedStatus &&
+              storageModel.generation == completedGeneration, "closing idle storage preserves completed scan status")
+        storageModel.busy = true
+        let activeStorageWorker = Task<StorageSnapshot, Error> { StorageSnapshot() }
+        storageModel.worker = activeStorageWorker
+        storageModel.cancel()
+        check(activeStorageWorker.isCancelled && !storageModel.busy && storageModel.worker == nil &&
+              storageModel.generation != completedGeneration, "closing active storage cancels its worker and invalidates callbacks")
         let rawRoot = fm.temporaryDirectory.appendingPathComponent("MacTidy-tests-" + UUID().uuidString)
         try fm.createDirectory(at: rawRoot, withIntermediateDirectories: true)
         let root = Scanner.canonical(rawRoot)

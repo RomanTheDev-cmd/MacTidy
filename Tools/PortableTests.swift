@@ -97,7 +97,7 @@ import Foundation
             _ = try TrashReview.scan(home: fakeHome)
             preconditionFailure("redirected Trash accepted")
         } catch { check(true, "redirected Trash is rejected even in a user home") }
-        let version = "4.0.0"
+        let version = "4.0.1"
         let file = "MacSpace-\(version)-arm64.pkg"
         let oldFile = "MacTidy-\(version)-arm64.pkg"
         let current = AppVersion("3.0.6")!
@@ -114,7 +114,9 @@ import Foundation
         let good = [asset(file, 200_000), asset(file + ".sig", 64)]
         let both = good + [asset(oldFile, 200_000), asset(oldFile + ".sig", 64)]
         let transition = try AvailableUpdate.parse(release(both), current: current)
-        check(transition?.version.description == version && transition?.package.name == file, "3.0.6 to 4.0.0 signed-asset manifest shape")
+        check(transition?.version.description == version && transition?.package.name == file, "3.0.6 to 4.0.1 signed-asset manifest shape")
+        let fromPrevious = try AvailableUpdate.parse(release(both), current: AppVersion("4.0.0")!)
+        check(fromPrevious?.version.description == version, "4.0.0 can see the 4.0.1 signed-asset manifest")
         let legacy = try AvailableUpdate.parse(release(Array(both.suffix(2))), current: current)
         check(legacy?.package.name == oldFile, "legacy installer filename still accepted")
         let equal = try AvailableUpdate.parse(release(both), current: AppVersion(version)!)

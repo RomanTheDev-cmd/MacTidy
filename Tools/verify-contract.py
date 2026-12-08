@@ -17,11 +17,13 @@ parser = pre[pre.index("struct AppVersion:"):pre.index("enum UpdateVerifier")]
 assert parser.rstrip() == post[post.index("struct AppVersion:"):].rstrip(), "v3.0.6 manifest parser drifted"
 before_key = re.search(r'officialPublicKey = Data\(base64Encoded: "([^"]+)"\)', pre)[1]
 assert before_key in read("Source/Updates.swift") and before_key in read("Tools/verify-prepared-release.swift")
+current_version = plistlib.loads((root/"Source/Info.plist").read_bytes())["CFBundleShortVersionString"]
+assert tuple(map(int, current_version.split("."))) >= (4, 0, 0)
 for name in ("Info.plist", "HelperInfo.plist"):
     before = plistlib.loads(old("Source/"+name).encode())
     after = plistlib.loads((root/"Source"/name).read_bytes())
     assert after["CFBundleIdentifier"] == before["CFBundleIdentifier"]
-    assert after["CFBundleShortVersionString"] == "4.0.0"
+    assert after["CFBundleShortVersionString"] == current_version
     assert int(after["CFBundleVersion"]) > int(before["CFBundleVersion"])
 assert (root/"package.command").read_bytes() == old("package.command").encode(), "existing packaging contract changed"
 labels = json.loads(read("Localization/en.json"))
