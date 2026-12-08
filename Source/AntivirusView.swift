@@ -39,6 +39,10 @@ struct AntivirusView: View {
                     Text(model.status).font(.callout.weight(.medium))
                 }.padding(.top, 2)
                 if model.scanning { scanProgress }
+                if let folder = model.scanFolder {
+                    Text(L("avScopeFolder", displayPath(folder))).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
                 if let updated = model.lastUpdated {
                     Text(L("s266", DateFormatter.localizedString(from: updated, dateStyle: .medium, timeStyle: .short)))
                         .font(.caption).foregroundStyle(.secondary)
@@ -56,6 +60,10 @@ struct AntivirusView: View {
                     if model.scanning {
                         Button(model.stopping ? L("s299") : L("s298")) { model.stopScan() }
                             .buttonStyle(.bordered).disabled(model.stopping)
+                    }
+                    if !model.scanning {
+                        Button { chooseScanFolder() } label: { Label(L("avScanFolder"), systemImage: "folder") }
+                            .buttonStyle(.bordered).disabled(!model.ready || model.updating)
                     }
                     Button { PermissionGuide.openFullDiskAccess() } label: {
                         Image(systemName: "lock.shield")
@@ -81,7 +89,7 @@ struct AntivirusView: View {
                     }.padding(16)
                     Divider()
                     if model.findings.isEmpty {
-                        Text(model.scanning ? L("s272") : L("s273"))
+                        Text(model.scanning ? L("s272") : (model.lastOutcome == .finished ? L("s310") : (model.lastOutcome == nil ? L("s273") : L("avNoFindingIncomplete"))))
                             .font(.callout).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .padding(25)
@@ -178,7 +186,8 @@ struct AntivirusView: View {
                         ForEach(model.history) { record in
                             DisclosureGroup {
                                 if record.findings.isEmpty {
-                                    Text(L("s310")).font(.caption).foregroundStyle(.secondary)
+                                    Text(record.outcome == .finished ? L("s310") : L("avNoFindingIncomplete"))
+                                        .font(.caption).foregroundStyle(.secondary)
                                 } else {
                                     ForEach(record.findings, id: \.self) { finding in
                                         VStack(alignment: .leading, spacing: 2) {
@@ -192,6 +201,13 @@ struct AntivirusView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(DateFormatter.localizedString(from: record.startedAt, dateStyle: .medium, timeStyle: .short))
                                         .font(.callout.weight(.medium))
+                                    if let path = record.scopePath {
+                                        Text(L("avScopeFolder", displayPath(URL(fileURLWithPath: path))))
+                                            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                    }
+                                    if let skipped = record.skippedLocations, skipped > 0 {
+                                        Text(L("avSkipped", skipped)).font(.caption).foregroundStyle(.secondary)
+                                    }
                                     Text(L("s302", record.scannedFiles, record.findings.count,
                                            duration(record.finishedAt.timeIntervalSince(record.startedAt))) + " · " + outcomeTitle(record.outcome))
                                         .font(.caption).foregroundStyle(.secondary)
@@ -213,6 +229,15 @@ struct AntivirusView: View {
             }
             .padding(16)
         }
+    }
+
+    private func chooseScanFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = false
+        if panel.runModal() == .OK, let url = panel.url { model.scan(folder: url) }
     }
 
     private func outcomeTitle(_ outcome: AntivirusScanRecord.Outcome) -> String {

@@ -30,7 +30,7 @@ enum DiskAudit {
     static func parse(_ output: String, root: URL) -> (Int64?, [DiskAuditRow]) {
         let path = root.standardizedFileURL.path
         var measured: Int64?
-        var rows: [DiskAuditRow] = []
+        var rows: [String: DiskAuditRow] = [:]
         for line in output.split(separator: "\n") {
             guard let tab = line.firstIndex(of: "\t"),
                   let blocks = Int64(line[..<tab]), blocks >= 0 else { continue }
@@ -40,10 +40,12 @@ enum DiskAudit {
             let value = multiplied.overflow ? Int64.max : multiplied.partialValue
             if item == path { measured = value }
             else if !item.dropFirst(path.count + 1).contains("/") {
-                rows.append(DiskAuditRow(url: URL(fileURLWithPath: item), bytes: value))
+                let row = DiskAuditRow(url: URL(fileURLWithPath: item), bytes: value)
+                // Repeated observations of a child are not separate disk usage.
+                if value > (rows[row.id]?.bytes ?? -1) { rows[row.id] = row }
             }
         }
-        return (measured, sort(rows))
+        return (measured, sort(Array(rows.values)))
     }
 
     private static func sort(_ rows: [DiskAuditRow]) -> [DiskAuditRow] {

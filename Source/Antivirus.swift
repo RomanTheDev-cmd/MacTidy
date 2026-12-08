@@ -17,10 +17,10 @@ struct AntivirusScanResult {
     let estimatedFiles: Int
     var skippedLocations = 0
 
-    // clamscan exits with 2 when some locations could not be opened, which is routine for a
-    // whole-disk scan without root. Only a run that scanned nothing is treated as a failure.
-    static func isCompleted(status: Int32, scannedFiles: Int) -> Bool {
-        status == 0 || status == 1 || (status == 2 && scannedFiles > 0)
+    // ClamAV returns 0 (clean), 1 (findings), or 2 (error). A zero exit status
+    // alone does not prove coverage: the engine can skip paths and still exit 0.
+    static func isCompleted(status: Int32, scannedFiles: Int, skippedLocations: Int = 0) -> Bool {
+        (status == 0 || status == 1) && scannedFiles > 0 && skippedLocations == 0
     }
 }
 
@@ -61,6 +61,9 @@ struct AntivirusScanRecord: Codable, Identifiable {
     let scannedFiles: Int
     let outcome: Outcome
     let findings: [AntivirusHistoryFinding]
+    // Optional for records written before scoped scans and coverage reporting.
+    var skippedLocations: Int? = nil
+    var scopePath: String? = nil
 }
 
 enum AntivirusScanLine {
@@ -70,14 +73,18 @@ enum AntivirusScanLine {
         let result = String(line[separator.upperBound...])
         guard path.hasPrefix("/") else { return nil }
         if result == "OK" { return (path, nil) }
-        if result.hasSuffix(" FOUND") { return (path, String(result.dropLast(" FOUND".count))) }
+        if result.hasSuffix(" FOUND") && !result.hasPrefix("Heuristics.Limits.Exceeded") {
+            return (path, String(result.dropLast(" FOUND".count)))
+        }
         return nil
     }
 
     static func isSkippedLocation(_ line: String) -> Bool {
+        if line.hasPrefix("WARNING: Can't open file /") || line.hasPrefix("WARNING: Can't open directory /") { return true }
         guard line.hasPrefix("/"), let separator = line.range(of: ": ", options: .backwards) else { return false }
         let result = line[separator.upperBound...]
-        return result == "Can't open directory." || result.hasSuffix(" ERROR")
+        return result == "Can't open directory." || result == "Access denied" || result.hasSuffix(" ERROR") ||
+               (result.hasPrefix("Heuristics.Limits.Exceeded") && result.hasSuffix(" FOUND"))
     }
 }
 
@@ -104,6 +111,7 @@ enum AntivirusError: LocalizedError {
     case command(String)
     case definitionsMissing
     case protectedFile
+    case scanFolderUnavailable
 
     var errorDescription: String? {
         switch self {
@@ -111,6 +119,7 @@ enum AntivirusError: LocalizedError {
         case .command: return L("s280")
         case .definitionsMissing: return L("s279")
         case .protectedFile: return L("s290")
+        case .scanFolderUnavailable: return L("avFolderUnavailable")
         }
     }
 }
@@ -164,8 +173,20 @@ enum AntivirusEngine {
     }
 
     static var hasDefinitions: Bool {
-        guard let files = try? FileManager.default.contentsOfDirectory(at: database, includingPropertiesForKeys: nil) else { return false }
-        return hasCompleteDefinitions(files)
+        return hasCompleteDefinitions(usableDefinitionFiles())
+    }
+
+    static func usableDefinitionFiles(in directory: URL = database) -> [URL] {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory,
+            includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])) ?? []
+        return files.filter { url in
+            guard ["cvd", "cld"].contains(url.pathExtension.lowercased()),
+                  ["main", "daily", "bytecode"].contains(url.deletingPathExtension().lastPathComponent.lowercased()),
+                  let values = try? url.resourceValues(forKeys: keys) else { return false }
+            // A complete-looking set of zero-byte files or aliases is not a ready database.
+            return values.isRegularFile == true && values.isSymbolicLink != true && (values.fileSize ?? 0) > 0
+        }
     }
 
     static func hasCompleteDefinitions(_ files: [URL]) -> Bool {
@@ -174,7 +195,7 @@ enum AntivirusEngine {
         return ["main", "daily", "bytecode"].allSatisfy { present.contains($0) }
     }
 
-    static func scanComputer(control: AntivirusScanControl,
+    static func scanComputer(control: AntivirusScanControl, folder: URL? = nil,
                              onProgress: @escaping (AntivirusScanProgress) -> Void,
                              onFinding: @escaping (AntivirusFinding) -> Void) throws -> AntivirusScanResult {
         scanLock.lock(); activeScan = control; scanLock.unlock()
@@ -186,7 +207,7 @@ enum AntivirusEngine {
         }
         guard FileManager.default.isExecutableFile(atPath: scanner.path) else { throw AntivirusError.engineMissing }
         guard hasDefinitions else { throw AntivirusError.definitionsMissing }
-        let targets = scanTargets
+        let targets = try scanTargets(folder: folder)
         let estimatedFiles = countScannableFiles(targets: targets, control: control, onProgress: onProgress)
         if control.isStopped {
             return AntivirusScanResult(findings: [], completed: false, cancelled: true, scannedFiles: 0, estimatedFiles: estimatedFiles)
@@ -195,8 +216,10 @@ enum AntivirusEngine {
         var skippedLocations = 0
         var completed = true
         var findings: [AntivirusFinding] = []
+        var findingIDs: Set<String> = []
         var lastReport = Date.distantPast
         func handle(_ line: String) {
+            let line = line.hasSuffix("\r") ? String(line.dropLast()) : line
             if AntivirusScanLine.isSkippedLocation(line) { skippedLocations += 1 }
             guard let parsed = AntivirusScanLine.parse(line) else { return }
             scannedFiles += 1
@@ -207,8 +230,10 @@ enum AntivirusEngine {
                     let stamp = values.flatMap { try? Scanner.stamp($0) }
                     let finding = AntivirusFinding(path: parsed.path, signature: signature, stamp: stamp,
                                                    removable: isRemovableCandidate(url, values: values) && stamp != nil)
-                    findings.append(finding)
-                    onFinding(finding)
+                    if findingIDs.insert(finding.id).inserted {
+                        findings.append(finding)
+                        onFinding(finding)
+                    }
                 }
             }
             if Date().timeIntervalSince(lastReport) >= 0.5 || scannedFiles == 1 {
@@ -225,17 +250,18 @@ enum AntivirusEngine {
             let process = Process()
             let pipe = Pipe()
             process.executableURL = scanner
-            process.arguments = ["--recursive", "--no-summary", "--stdout", "--database=\(database.path)"]
+            process.arguments = ["--recursive", "--no-summary", "--stdout", "--alert-exceeds-max=yes", "--database=\(database.path)"]
                 + scanExclusions(target.excluded) + [target.root.path]
             process.environment = ProcessInfo.processInfo.environment.merging(["CVD_CERTS_DIR": certificates.path]) { _, new in new }
             process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
+            process.standardError = pipe
             do { try process.run() } catch {
-                if target.root.path == "/" { throw AntivirusError.command(error.localizedDescription) }
-                completed = false; continue
+                if targets.count == 1 || target.root.path == "/" { throw AntivirusError.command(error.localizedDescription) }
+                completed = false; skippedLocations += 1; continue
             }
             control.attach(process)
             let scannedBefore = scannedFiles
+            let skippedBefore = skippedLocations
             var pending = Data()
             while true {
                 let chunk = pipe.fileHandleForReading.availableData
@@ -249,7 +275,8 @@ enum AntivirusEngine {
             }
             if !pending.isEmpty { handle(String(decoding: pending, as: UTF8.self)) }
             process.waitUntilExit()
-            if !AntivirusScanResult.isCompleted(status: process.terminationStatus, scannedFiles: scannedFiles - scannedBefore) {
+            if !AntivirusScanResult.isCompleted(status: process.terminationStatus,
+                scannedFiles: scannedFiles - scannedBefore, skippedLocations: skippedLocations - skippedBefore) {
                 completed = false
             }
         }
@@ -290,8 +317,29 @@ enum AntivirusEngine {
         return count
     }
 
-    private static var scanTargets: [(root: URL, excluded: [String])] {
-        [(URL(fileURLWithPath: "/", isDirectory: true), scanExcludedPaths)] + externalDrives().map { ($0, []) }
+    private static func scanTargets(folder: URL?) throws -> [(root: URL, excluded: [String])] {
+        guard let folder else {
+            return [(URL(fileURLWithPath: "/", isDirectory: true), scanExcludedPaths)] +
+                   externalDrives().map { ($0, []) }
+        }
+        let root = try validatedScanFolder(folder)
+        return [(root, scanExcludedPaths.filter { $0 != "/Volumes" })]
+    }
+
+    static func validatedScanFolder(_ folder: URL) throws -> URL {
+        guard folder.isFileURL else { throw AntivirusError.scanFolderUnavailable }
+        let path = folder.standardizedFileURL
+        let root = Scanner.canonical(path)
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .volumeIsLocalKey, .isUbiquitousItemKey]
+        let forbidden = scanExcludedPaths.filter { $0 != "/Volumes" } + ["/Volumes/.timemachine"]
+        guard root.path != "/", root.path != "/Volumes", path.path == root.path,
+              !isCloudPath(root),
+              !forbidden.contains(where: { root.path == $0 || root.path.hasPrefix($0 + "/") }),
+              let values = try? root.resourceValues(forKeys: keys), values.isDirectory == true,
+              values.isSymbolicLink != true, values.isUbiquitousItem != true, values.volumeIsLocal == true else {
+            throw AntivirusError.scanFolderUnavailable
+        }
+        return root
     }
 
     /// Connected flash drives and external disks. Network shares and Time Machine backup disks are left out:
@@ -400,6 +448,8 @@ enum AntivirusEngine {
     @Published var elapsedSeconds: TimeInterval = 0
     @Published var scanElapsedSeconds: TimeInterval = 0
     @Published var stopping = false
+    @Published private(set) var lastOutcome: AntivirusScanRecord.Outcome?
+    @Published private(set) var scanFolder: URL?
     @Published var pendingRemoval: AntivirusFinding?
     @Published var error: String?
     private let definitionUpdater: () throws -> String
@@ -415,8 +465,8 @@ enum AntivirusEngine {
         self.historyURL = historyURL
         history = AntivirusEngine.loadHistory(from: historyURL)
         ready = FileManager.default.isExecutableFile(atPath: AntivirusEngine.scanner.path) && AntivirusEngine.hasDefinitions
-        if let files = try? FileManager.default.contentsOfDirectory(at: AntivirusEngine.database, includingPropertiesForKeys: [.contentModificationDateKey]),
-           let date = files.compactMap({ try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }).max() {
+        let files = AntivirusEngine.usableDefinitionFiles()
+        if let date = files.compactMap({ try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }).max() {
             lastUpdated = date
         }
     }
@@ -445,7 +495,7 @@ enum AntivirusEngine {
     }
 
     @discardableResult func updateDefinitions() async -> Bool {
-        guard !updating else { return false }
+        guard !updating, !scanning else { return false }
         updating = true
         error = nil
         status = L("s257")
@@ -467,8 +517,13 @@ enum AntivirusEngine {
         }
     }
 
-    func scan() {
+    func scan(folder: URL? = nil) {
         guard ready, !updating, !scanning else { return }
+        let scope: URL?
+        do { scope = try folder.map(AntivirusEngine.validatedScanFolder) }
+        catch { self.error = error.localizedDescription; return }
+        scanFolder = scope
+        lastOutcome = nil
         let id = UUID()
         let startedAt = Date()
         let control = AntivirusScanControl()
@@ -500,7 +555,7 @@ enum AntivirusEngine {
         Task { [self] in
             do {
                 let result = try await Task.detached(priority: .userInitiated) { [weak self] in
-                    try AntivirusEngine.scanComputer(control: control, onProgress: { progress in
+                    try AntivirusEngine.scanComputer(control: control, folder: scope, onProgress: { progress in
                         Task { @MainActor [weak self] in
                             guard let self, self.scanID == id else { return }
                             if progress.phase == .scanning && self.scanBeganAt == nil {
@@ -529,20 +584,26 @@ enum AntivirusEngine {
                 } else if result.completed {
                     outcome = .finished
                     status = result.findings.isEmpty ? L("s262") : L("s263", result.findings.count)
-                } else {
+                } else if result.scannedFiles > 0 {
                     outcome = .partial
-                    error = L("s270")
                     status = L("s264")
+                } else {
+                    outcome = .failed
+                    status = L("avNoFilesChecked")
                 }
                 if outcome != .stopped, result.skippedLocations > 0 {
-                    status += " " + L("s311", result.skippedLocations)
+                    status += " " + L("avSkipped", result.skippedLocations)
                 }
-                saveRecord(startedAt: startedAt, scanned: result.scannedFiles, findings: result.findings, outcome: outcome)
+                lastOutcome = outcome
+                saveRecord(startedAt: startedAt, scanned: result.scannedFiles, findings: result.findings,
+                           outcome: outcome, skipped: result.skippedLocations, scope: scope)
             } catch {
                 guard scanID == id else { return }
                 self.error = error.localizedDescription
                 status = L("s264")
-                saveRecord(startedAt: startedAt, scanned: scannedFiles, findings: findings, outcome: .failed)
+                lastOutcome = .failed
+                saveRecord(startedAt: startedAt, scanned: scannedFiles, findings: findings,
+                           outcome: .failed, skipped: nil, scope: scope)
             }
             elapsedTask?.cancel()
             elapsedSeconds = Date().timeIntervalSince(startedAt)
@@ -563,10 +624,11 @@ enum AntivirusEngine {
     }
 
     private func saveRecord(startedAt: Date, scanned: Int, findings: [AntivirusFinding],
-                            outcome: AntivirusScanRecord.Outcome) {
+                            outcome: AntivirusScanRecord.Outcome, skipped: Int?, scope: URL?) {
         let record = AntivirusScanRecord(id: UUID(), startedAt: startedAt, finishedAt: Date(),
                                          scannedFiles: scanned, outcome: outcome,
-                                         findings: findings.map { AntivirusHistoryFinding(path: $0.path, signature: $0.signature) })
+                                         findings: findings.map { AntivirusHistoryFinding(path: $0.path, signature: $0.signature) },
+                                         skippedLocations: skipped, scopePath: scope?.path)
         history.insert(record, at: 0)
         if history.count > 20 { history = Array(history.prefix(20)) }
         do { try AntivirusEngine.saveHistory(history, to: historyURL) }

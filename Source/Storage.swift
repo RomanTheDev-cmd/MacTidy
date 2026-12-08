@@ -112,24 +112,23 @@ struct StorageSnapshot: Sendable {
 }
 struct StorageScanner {
     static let rootNames = ["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"]
-    static let protectedDirectoryNames: Set<String> = ["Library", "System", "Applications", "node_modules", ".git", ".svn"]
-    static let protectedPackageExtensions: Set<String> = ["app", "photoslibrary", "musiclibrary", "imovielibrary", "bundle", "framework", "plugin", "vst", "vst3", "component", "kext", "xcodeproj", "xcworkspace", "sparsebundle", "backupdb"]
     static let types: [StorageKind: Set<String>] = [
         .photos: ["jpg", "jpeg", "png", "heic", "heif", "gif", "tif", "tiff", "webp", "bmp", "avif", "dng", "cr2", "nef", "arw", "svg"],
         .videos: ["mov", "mp4", "m4v", "mkv", "avi", "webm", "wmv", "mpg", "mpeg"],
         .audio: ["mp3", "m4a", "wav", "aif", "aiff", "flac", "alac", "ogg", "opus"],
         .documents: ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "md", "rtf", "pages", "numbers", "keynote", "epub", "csv", "odt", "ods", "odp"],
-        .installers: ["dmg", "pkg", "mpkg", "xip", "iso"],
-        .archives: ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "zst"]
+        .installers: Audit.installerExtensions,
+        .archives: Audit.archiveExtensions
     ]
     static func classify(_ url: URL) -> StorageKind {
         let ext = url.pathExtension.lowercased()
         for kind in StorageKind.allCases where types[kind]?.contains(ext) == true { return kind }
         return .other
     }
-    static func scan(home: URL, appRoots: [URL] = [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")], ownBundleID: String?, progress: @Sendable (String) -> Void = { _ in }) throws -> StorageSnapshot {
+    static func scan(home: URL, appRoots: [URL] = [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")], ownBundleID: String?, excluded: Set<String> = [], progress: @Sendable (String) -> Void = { _ in }) throws -> StorageSnapshot {
         var snapshot = StorageSnapshot()
         let fm = FileManager.default
+        let home = Scanner.canonical(home)
         let keys = Scanner.keys.union([.creationDateKey, .addedToDirectoryDateKey])
         for name in rootNames {
             try Task.checkCancellation()
@@ -138,28 +137,49 @@ struct StorageScanner {
             do { try Scanner.validateRoot(requested) }
             catch { snapshot.skipped += 1; continue }
             let root = Scanner.canonical(requested)
+            guard try FolderGrowth.firstSymlink(requested) == nil else { snapshot.skipped += 1; continue }
+            guard !Audit.excluded(root, paths: excluded) else { continue }
             progress(name)
-            guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, _ in snapshot.skipped += 1; return true }) else {
-                snapshot.skipped += 1; continue
-            }
-            for case let url as URL in enumerator {
+            // Explicit directory traversal avoids skipDescendants on a regular file or a
+            // symbolic link. A skipped entry must never suppress its readable siblings.
+            var pending = [root]
+            while let directory = pending.popLast() {
                 try Task.checkCancellation()
+                let children: [URL]
                 do {
-                    let values = try URL(fileURLWithPath: url.path).resourceValues(forKeys: keys)
-                    if values.isSymbolicLink == true || values.isUbiquitousItem == true { enumerator.skipDescendants(); continue }
-                    if values.isDirectory == true {
-                        if protectedDirectoryNames.contains(url.lastPathComponent) || protectedPackageExtensions.contains(url.pathExtension.lowercased()) { enumerator.skipDescendants() }
-                        continue
+                    guard try FolderGrowth.firstSymlink(directory) == nil,
+                          !Audit.excluded(directory, paths: excluded) else { snapshot.skipped += 1; continue }
+                    let directoryValues = try Scanner.values(directory)
+                    guard directoryValues.isDirectory == true, directoryValues.isSymbolicLink != true,
+                          directoryValues.isUbiquitousItem != true,
+                          directory == root || !Scanner.protectedDirectory(directory, values: directoryValues) else {
+                        snapshot.skipped += 1; continue
                     }
-                    guard values.isRegularFile == true, Scanner.isInside(url, root: root) else { continue }
-                    let size = Int64(values.fileAllocatedSize ?? values.fileSize ?? 0)
-                    let kind = classify(url)
-                    let entry = Entry(url: url, size: size, stamp: try Scanner.stamp(values), directory: false)
-                    snapshot.files.append(StorageFile(entry: entry, root: root, kind: kind, modified: values.contentModificationDate, created: values.creationDate, added: values.addedToDirectoryDate))
-                    snapshot.totals[kind, default: 0] += size
-                    snapshot.counts[kind, default: 0] += 1
-                } catch is CancellationError { throw CancellationError() }
-                  catch { snapshot.skipped += 1 }
+                    children = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+                } catch { snapshot.skipped += 1; continue }
+                for child in children {
+                    try Task.checkCancellation()
+                    let url = URL(fileURLWithPath: child.path)
+                    guard Scanner.isInside(url, root: root),
+                          !Audit.excluded(url, paths: excluded),
+                          !Scanner.unfinished(url, root: root) else { continue }
+                    do {
+                        let values = try url.resourceValues(forKeys: keys)
+                        guard values.isSymbolicLink != true, values.isUbiquitousItem != true else { continue }
+                        if values.isDirectory == true {
+                            if !Scanner.protectedDirectory(url, values: values) { pending.append(url) }
+                            continue
+                        }
+                        guard values.isRegularFile == true else { continue }
+                        let size = max(0, Int64(values.fileAllocatedSize ?? values.fileSize ?? 0))
+                        let kind = classify(url)
+                        let entry = Entry(url: url, size: size, stamp: try Scanner.stamp(values), directory: false)
+                        snapshot.files.append(StorageFile(entry: entry, root: root, kind: kind, modified: values.contentModificationDate, created: values.creationDate, added: values.addedToDirectoryDate))
+                        let (total, overflow) = snapshot.totals[kind, default: 0].addingReportingOverflow(size)
+                        snapshot.totals[kind] = overflow ? Int64.max : total
+                        snapshot.counts[kind, default: 0] += 1
+                    } catch { snapshot.skipped += 1 }
+                }
             }
         }
         progress(L("s014"))
@@ -171,10 +191,11 @@ struct StorageScanner {
         snapshot.files.sort { $0.entry.size == $1.entry.size ? $0.id < $1.id : $0.entry.size > $1.entry.size }
         return snapshot
     }
-    static func trash(_ files: [StorageFile], move: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> TrashResult {
+    static func trash(_ files: [StorageFile], excluded: Set<String> = [], move: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> TrashResult {
         var result = TrashResult()
         for file in files {
             do {
+                guard !Audit.excluded(file.entry.url, paths: excluded) else { throw CleanerError(message: L("cleanupExcluded")) }
                 guard file.kind.reviewable, file.kind != .applications, classify(file.entry.url) == file.kind else { throw CleanerError(message: L("s081")) }
                 let url = try Cleaner.validate(file.entry, root: file.root, mode: .large, cacheRoot: file.root)
                 try move(url)

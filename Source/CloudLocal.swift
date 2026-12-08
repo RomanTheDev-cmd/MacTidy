@@ -13,7 +13,7 @@ enum CloudLocal {
             .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
     }
     private static let keys = Scanner.keys.union([
-        .ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsUploadedKey,
+        .isPackageKey, .ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsUploadedKey,
         .ubiquitousItemIsUploadingKey, .ubiquitousItemHasUnresolvedConflictsKey
     ])
 
@@ -35,7 +35,7 @@ enum CloudLocal {
         for case let url as URL in enumerator {
             try Task.checkCancellation()
             guard let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: keys) else { continue }
-            if values.isSymbolicLink == true || values.isDirectory == true && url.pathExtension.count > 0 {
+            if values.isSymbolicLink == true || values.isPackage == true {
                 enumerator.skipDescendants()
                 continue
             }

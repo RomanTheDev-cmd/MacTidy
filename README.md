@@ -6,7 +6,7 @@ A native macOS app for finding large files, reviewing clutter, and moving select
 
 ## Install
 
-1. Download **MacSpace-3.0.6-arm64.pkg** from [Releases](https://github.com/RomanTheDev-cmd/MacTidy/releases/latest).
+1. Download **MacSpace-<version>-arm64.pkg** from [Releases](https://github.com/RomanTheDev-cmd/MacTidy/releases/latest).
 2. Double-click the installer and follow the standard macOS installation steps.
 3. Open **MacSpace** in **Applications**.
 
@@ -98,3 +98,18 @@ Tests cover scanning, cancellation, symlinks, changed metadata, storage categori
 ## License
 
 MacSpace is [MIT](LICENSE). The bundled ClamAV engine is GPL-2.0-or-later; its matching source archive is produced beside the installer for release distribution.
+
+## Tools (4.0.0)
+
+Storage history records numerical capacity when the app refreshes the disk, at most one sample per local day, keeping up to 180 observations. Duplicate review scans a selected folder, checks equal-sized local files of at least 1 MiB with SHA-256, skips system and known cloud locations, symbolic links and app packages, and limits enumeration to 100,000 entries. Results are read-only and indicate logical bytes, not guaranteed APFS savings. Other cloud providers may behave differently.
+
+Manual cleanup activity retains the last 100 cleanup and storage-review operations on this Mac, recording only counts, estimated bytes and dates. It can be cleared independently of files and Trash. Cleanup thresholds and categories persist. Partial scans show warnings. Exclusions also apply to personal file storage review. Manual and scheduled cleanup refuse redirected default roots; unfinished downloads and protected packages are excluded from ordinary recursive cleanup.
+
+
+### Find what grew instead of repeating a cleanup
+
+Select Downloads, Documents or a project folder in **Tools**, measure it, then save the baseline. Measure that same folder after the next large download or render to see the 20 largest changes, including new and removed entries. The comparison stores one baseline locally and reads metadata, not file contents. It is based on logical bytes by path; APFS clones, hard links and sparse data mean these numbers do not predict reclaimed disk space. A scan with changed exclusions, missing access or an exhausted item limit does not overwrite the baseline. Clear the baseline separately at any time.
+
+Verify the source checkout with `bash Tools/test-portable.sh` (Linux/macOS) and `./test.command` (macOS with SDK 26+). Build signed release assets only on Apple Silicon with the original key using `./prepare-release.command`. A source branch or PR is not an in-app update.
+
+**Trash review** lists the largest visible items in the current account’s startup-disk Trash. It runs only on request, never empties Trash, and reports inaccessible areas. **Scan Folder** in Antivirus checks one local folder without starting a whole-computer scan. An unreadable file or an engine/size-limit stop is not a clean result. Manual cleanup looks for installers and archives in Downloads and the explicitly selected personal folder; scheduled cleanup is unchanged.
