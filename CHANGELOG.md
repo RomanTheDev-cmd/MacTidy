@@ -2,6 +2,8 @@
 
 ## 4.0.1
 
+- Flag a Trash item when a nested file may be important, even if the enclosing folder has an ordinary name. Explicitly report incomplete coverage for skipped objects.
+
 - Avoid a disk overview crash when an incomplete disk-usage report repeats a child path, without double-counting it.
 - Keep completed storage scan results marked as completed when closing the window. Closing during a scan still cancels it.
 

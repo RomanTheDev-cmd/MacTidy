@@ -88,6 +88,7 @@ enum FolderGrowth {
 
     static func snapshot(root: URL, limit: Int = Self.limit, now: Date = Date(),
                          exclusionPaths: Set<String> = [], includePackages: Bool = false, includeHidden: Bool = false,
+                         observe: ((String, String) -> Void)? = nil,
                          excluding: @Sendable (URL) -> Bool) throws -> FolderGrowthSnapshot {
         let requested = root.standardizedFileURL
         guard requested.isFileURL, limit > 0, !excluding(requested) else {
@@ -137,6 +138,7 @@ enum FolderGrowth {
                         omitted += 1; continue
                     }
                     if type == mode_t(S_IFDIR) {
+                        observe?(name, item.lastPathComponent)
                         if sizes[name] == nil { sizes[name] = 0 }
                         pending.append((item, name))
                     } else if type == mode_t(S_IFREG) {
@@ -144,6 +146,7 @@ enum FolderGrowth {
                         guard size >= 0 else {
                             inaccessible += 1; continue
                         }
+                        observe?(name, item.lastPathComponent)
                         let sum = sizes[name, default: 0].addingReportingOverflow(size)
                         if sum.overflow { inaccessible += 1 }
                         sizes[name] = sum.overflow ? Int64.max : sum.partialValue

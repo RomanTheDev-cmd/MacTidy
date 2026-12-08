@@ -182,13 +182,13 @@ enum DuplicateFinder {
     @Published private(set) var growth: FolderGrowthSnapshot?
     @Published private(set) var baseline = FolderGrowth.load()
     @Published private(set) var growthBusy = false
-    @Published private(set) var trashReport: FolderGrowthSnapshot?
+    @Published private(set) var trashReport: TrashReview.Report?
     @Published private(set) var trashBusy = false
     @Published private(set) var trashError: String?
     @Published var trashQuery = ""
     @Published var trashAttentionOnly = false
     @Published var trashPageSize = 25
-    private var trashWork: Task<FolderGrowthSnapshot, Error>?
+    private var trashWork: Task<TrashReview.Report, Error>?
     private var trashGeneration = UUID()
     @Published private(set) var growthError: String?
     @Published var confirmBaseline = false
@@ -423,11 +423,11 @@ struct SpaceToolsView: View {
             if let report = model.trashReport {
                 if !report.complete {
                     Text(L("trashPartial")).font(.caption).foregroundStyle(.orange)
-                } else if report.sizes.isEmpty && report.omitted == 0 {
+                } else if report.measurement.sizes.isEmpty {
                     Text(L("trashEmpty")).font(.caption).foregroundStyle(.secondary)
                 }
-                if report.omitted > 0 {
-                    Text(L("trashOmitted", report.omitted)).font(.caption).foregroundStyle(.secondary)
+                if report.measurement.omitted > 0 {
+                    Text(L("trashOmitted", report.measurement.omitted)).font(.caption).foregroundStyle(.secondary)
                 }
                 Text(L("trashCaution")).font(.caption).foregroundStyle(.secondary)
                 TextField(L("toolsSearch"), text: $model.trashQuery)
@@ -441,7 +441,7 @@ struct SpaceToolsView: View {
                         Spacer()
                         Text(bytes(row.size)).monospacedDigit()
                         Button(L("toolsReveal")) {
-                            NSWorkspace.shared.activateFileViewerSelecting([report.root.appendingPathComponent(row.name)])
+                            NSWorkspace.shared.activateFileViewerSelecting([report.measurement.root.appendingPathComponent(row.name)])
                         }.buttonStyle(.borderless)
                     }.font(.caption)
                 }
